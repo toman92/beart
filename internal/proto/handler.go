@@ -21,6 +21,7 @@ type Notifier interface {
 type WriteRequest struct {
 	Method  string
 	Params  json.RawMessage
+	ActorID string
 	Result  chan writeResult
 }
 

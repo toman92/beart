@@ -58,7 +58,7 @@ func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req p
 		proto.MethodIssueChangeIteration,
 		proto.MethodDependencyAdd, proto.MethodDependencyRemove,
 		proto.MethodCommentAdd, proto.MethodCommentUpdate, proto.MethodCommentDelete:
-		return h.writeOp(req)
+		return h.writeOp(ctx, rc, req)
 
 	case proto.MethodProjectGet:
 		return h.handleProjectGet(ctx, rc, req)
@@ -103,8 +103,8 @@ func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req p
 	}
 }
 
-func (h *CoreHandler) writeOp(req proto.Request) (json.RawMessage, *proto.RPCError) {
-	wr := proto.NewWriteRequest(req.Method, req.Params)
+func (h *CoreHandler) writeOp(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	wr := proto.NewWriteRequest(req.Method, req.Params, rc.Actor.ID)
 	h.writer.Submit(wr)
 	result := <-wr.Result
 	return result.Data, result.Error
@@ -363,7 +363,7 @@ func (h *CoreHandler) handleSearchIssues(ctx context.Context, rc proto.RequestCo
 }
 
 func (h *CoreHandler) handleAuditVerify(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
-	result, err := VerifyChain(readDB(h.db), h.hmacKey)
+	result, err := VerifyChain(h.db.Writer, h.hmacKey)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
 	}
@@ -424,7 +424,7 @@ func (h *CoreHandler) handleAgentAdd(ctx context.Context, rc proto.RequestContex
 		},
 		"token_hash": tokenHash,
 	})
-	wr := proto.NewWriteRequest(proto.MethodAgentAdd, payload)
+	wr := proto.NewWriteRequest(proto.MethodAgentAdd, payload, rc.Actor.ID)
 	h.writer.Submit(wr)
 	result := <-wr.Result
 	if result.Error != nil {
@@ -465,7 +465,7 @@ func (h *CoreHandler) handleAgentRevoke(ctx context.Context, rc proto.RequestCon
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		return nil, proto.ErrValidation("params", "invalid JSON")
 	}
-	wr := proto.NewWriteRequest(proto.MethodAgentRevoke, req.Params)
+	wr := proto.NewWriteRequest(proto.MethodAgentRevoke, req.Params, rc.Actor.ID)
 	h.writer.Submit(wr)
 	result := <-wr.Result
 	if result.Error != nil {
