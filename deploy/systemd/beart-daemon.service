@@ -1,0 +1,33 @@
+[Unit]
+Description=Beart local issue tracker daemon
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/beartd daemon
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=%h/.local/share/local-tracker %h/.config/local-tracker
+RuntimeDirectory=local-tracker
+RuntimeDirectoryMode=0700
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount
+
+[Install]
+WantedBy=default.target

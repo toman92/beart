@@ -1,0 +1,8 @@
+[package]
+name = "beart-tui"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "beart"
+path = "src/main.rs"
