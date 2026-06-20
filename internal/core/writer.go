@@ -1,0 +1,1230 @@
+package core
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/tomanator/beart/internal/proto"
+)
+
+type Writer struct {
+	db       *sql.DB
+	store    *Store
+	rollup   *RollupEngine
+	hmacKey  []byte
+	requests chan proto.WriteRequest
+}
+
+func NewWriter(db *sql.DB, store *Store, rollup *RollupEngine, hmacKey []byte) *Writer {
+	return &Writer{
+		db:       db,
+		store:    store,
+		rollup:   rollup,
+		hmacKey:  hmacKey,
+		requests: make(chan proto.WriteRequest, 256),
+	}
+}
+
+func (w *Writer) Start() {
+	go w.loop()
+}
+
+func (w *Writer) Submit(req proto.WriteRequest) {
+	w.requests <- req
+}
+
+func (w *Writer) loop() {
+	for req := range w.requests {
+		w.process(req)
+	}
+}
+
+func (w *Writer) process(req proto.WriteRequest) {
+	tx, err := w.db.Begin()
+	if err != nil {
+		req.Result <- proto.NewWriteResult(nil, proto.ErrInternal(err.Error()))
+		return
+	}
+	defer tx.Rollback()
+
+	data, rpcErr := w.execute(tx, req.Method, req.Params)
+	if rpcErr != nil {
+		req.Result <- proto.NewWriteResult(nil, rpcErr)
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		req.Result <- proto.NewWriteResult(nil, proto.ErrInternal(err.Error()))
+		return
+	}
+
+	req.Result <- proto.NewWriteResult(data, nil)
+}
+
+func toRPC(err error) *proto.RPCError {
+	if err == nil {
+		return nil
+	}
+	var rpcErr *proto.RPCError
+	if errors.As(err, &rpcErr) {
+		return rpcErr
+	}
+	return proto.ErrInternal(err.Error())
+}
+
+func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	switch method {
+	case proto.MethodIssueCreate:
+		return w.execIssueCreate(tx, params)
+	case proto.MethodIssueUpdate:
+		return w.execIssueUpdate(tx, params)
+	case proto.MethodIssueUpdateState:
+		return w.execIssueUpdateState(tx, params)
+	case proto.MethodIssueDelete:
+		return w.execIssueDelete(tx, params)
+	case proto.MethodIssueRestore:
+		return w.execIssueRestore(tx, params)
+	case proto.MethodIssueReparent:
+		return w.execIssueReparent(tx, params)
+	case proto.MethodIssueSetAssignee:
+		return w.execIssueSetAssignee(tx, params)
+	case proto.MethodIssueSetPriority:
+		return w.execIssueSetPriority(tx, params)
+	case proto.MethodIssueSetDue:
+		return w.execIssueSetDue(tx, params)
+	case proto.MethodIssueChangeIteration:
+		return w.execIssueChangeIteration(tx, params)
+	case proto.MethodProjectCreate:
+		return w.execProjectCreate(tx, params)
+	case proto.MethodProjectUpdate:
+		return w.execProjectUpdate(tx, params)
+	case proto.MethodProjectDelete:
+		return w.execProjectDelete(tx, params)
+	case proto.MethodProjectRestore:
+		return w.execProjectRestore(tx, params)
+	case proto.MethodIterationCreate:
+		return w.execIterationCreate(tx, params)
+	case proto.MethodIterationUpdate:
+		return w.execIterationUpdate(tx, params)
+	case proto.MethodIterationDelete:
+		return w.execIterationDelete(tx, params)
+	case proto.MethodLabelCreate:
+		return w.execLabelCreate(tx, params)
+	case proto.MethodLabelUpdate:
+		return w.execLabelUpdate(tx, params)
+	case proto.MethodLabelDelete:
+		return w.execLabelDelete(tx, params)
+	case proto.MethodLabelAssign:
+		return w.execLabelAssign(tx, params)
+	case proto.MethodLabelUnassign:
+		return w.execLabelUnassign(tx, params)
+	case proto.MethodDependencyAdd:
+		return w.execDependencyAdd(tx, params)
+	case proto.MethodDependencyRemove:
+		return w.execDependencyRemove(tx, params)
+	case proto.MethodCommentAdd:
+		return w.execCommentAdd(tx, params)
+	case proto.MethodCommentUpdate:
+		return w.execCommentUpdate(tx, params)
+	case proto.MethodCommentDelete:
+		return w.execCommentDelete(tx, params)
+	case proto.MethodAgentAdd:
+		return w.execAgentCreate(tx, params)
+	case proto.MethodAgentRevoke:
+		return w.execAgentRevoke(tx, params)
+	default:
+		return nil, proto.NewError(-32601, "Method not found", nil)
+	}
+}
+
+func rawTo[T any](raw json.RawMessage) (*T, *proto.RPCError) {
+	var v T
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON: "+err.Error())
+	}
+	return &v, nil
+}
+
+func reply(v any) (json.RawMessage, *proto.RPCError) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return data, nil
+}
+
+func (w *Writer) appendAudit(tx *sql.Tx, act *proto.Activity) *proto.RPCError {
+	if _, err := AppendActivity(tx, w.hmacKey, act); err != nil {
+		return proto.ErrInternal(err.Error())
+	}
+	return nil
+}
+
+func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.ProjectCreateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.Name == "" {
+		return nil, proto.ErrValidation("name", "required")
+	}
+	if len(p.Identifier) < 2 || len(p.Identifier) > 5 {
+		return nil, proto.ErrValidation("identifier", "must be 2-5 characters")
+	}
+	acp := p.AutoCompleteParent
+	if acp == "" {
+		acp = "review"
+	}
+	arp := true
+	if p.AutoReopenParent != nil {
+		arp = *p.AutoReopenParent
+	}
+	now := NowMS()
+	id := NewUUIDv7()
+	project := &proto.Project{
+		ID:                  id,
+		Name:                p.Name,
+		Identifier:          p.Identifier,
+		Description:         p.Description,
+		AutoCompleteParent: acp,
+		AutoReopenParent:   arp,
+		Version:             1,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+	if err := w.store.CreateProject(tx, project); err != nil {
+		return nil, toRPC(err)
+	}
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "create_project",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(project)
+}
+
+func (w *Writer) execProjectUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.ProjectUpdateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{}
+	if p.Name != nil {
+		updates["name"] = *p.Name
+	}
+	if p.Description != nil {
+		updates["description"] = *p.Description
+	}
+	if p.AutoCompleteParent != nil {
+		updates["auto_complete_parent"] = *p.AutoCompleteParent
+	}
+	if p.AutoReopenParent != nil {
+		updates["auto_reopen_parent"] = btoi(*p.AutoReopenParent)
+	}
+	if _, err := w.store.UpdateProject(tx, p.ProjectID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	project, err := w.store.GetProject(tx, p.ProjectID)
+	if err != nil {
+		return nil, proto.ErrNotFound("project", p.ProjectID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "update_field",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(project)
+}
+
+func (w *Writer) execProjectDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.ProjectDeleteParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := w.store.SoftDeleteProject(tx, p.ProjectID, "__system__"); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "delete_project",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execProjectRestore(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.ProjectRestoreParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := w.store.RestoreProject(tx, p.ProjectID); err != nil {
+		return nil, toRPC(err)
+	}
+	project, err := w.store.GetProject(tx, p.ProjectID)
+	if err != nil {
+		return nil, proto.ErrNotFound("project", p.ProjectID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "restore_project",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(project)
+}
+
+func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueCreateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.ProjectID == "" {
+		return nil, proto.ErrValidation("project_id", "required")
+	}
+	if p.Title == "" {
+		return nil, proto.ErrValidation("title", "required")
+	}
+	if len(p.Title) > 512 {
+		return nil, proto.ErrValidation("title", "max 512 characters")
+	}
+	if p.Priority == "" {
+		p.Priority = proto.PriorityMedium
+	}
+	if p.State == "" {
+		p.State = proto.StateBacklog
+	}
+	if p.ParentID != nil {
+		parent, err := w.store.GetIssue(tx, *p.ParentID)
+		if err != nil {
+			return nil, proto.ErrNotFound("issue", *p.ParentID)
+		}
+		if parent.DeletedAt != nil {
+			return nil, proto.ErrNotFound("issue", *p.ParentID)
+		}
+		if parent.ProjectID != p.ProjectID {
+			return nil, proto.ErrValidation("parent_id", "parent must belong to the same project")
+		}
+		depth, err := w.rollup.CheckNestingDepth(tx, *p.ParentID)
+		if err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+		if depth >= w.rollup.config.MaxNestingDepth {
+			return nil, proto.ErrValidation("parent_id", "max nesting depth exceeded")
+		}
+		if p.IterationID == nil {
+			p.IterationID = parent.IterationID
+		}
+	}
+	if p.IterationID != nil {
+		it, err := w.store.GetIteration(tx, *p.IterationID)
+		if err != nil {
+			return nil, proto.ErrValidation("iteration_id", "not found")
+		}
+		if it.ProjectID != p.ProjectID {
+			return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
+		}
+	}
+
+	now := NowMS()
+	id := NewUUIDv7()
+	seq, issueKey, err := w.store.AssignSequence(tx, p.ProjectID)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	issue := &proto.Issue{
+		ID:             id,
+		ProjectID:      p.ProjectID,
+		IterationID:    p.IterationID,
+		ParentID:       p.ParentID,
+		SequenceNumber: seq,
+		IssueKey:       issueKey,
+		Title:          p.Title,
+		Description:    p.Description,
+		State:          p.State,
+		Priority:       p.Priority,
+		AssigneeID:     p.AssigneeID,
+		DueDate:        p.DueDate,
+		Version:        1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := w.store.CreateIssue(tx, issue); err != nil {
+		return nil, toRPC(err)
+	}
+	for _, labelID := range p.Labels {
+		if err := w.store.AssignLabel(tx, id, labelID); err != nil {
+			return nil, toRPC(err)
+		}
+	}
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   &id,
+		ActorID:   "__system__",
+		Scope:     "issue",
+		EventType: "create",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueUpdateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{}
+	if p.Title != nil {
+		if len(*p.Title) > 512 {
+			return nil, proto.ErrValidation("title", "max 512 characters")
+		}
+		updates["title"] = *p.Title
+	}
+	if p.Description != nil {
+		if len(*p.Description) > 65536 {
+			return nil, proto.ErrValidation("description", "max 64 KiB")
+		}
+		updates["description"] = *p.Description
+	}
+	if p.Priority != nil {
+		updates["priority"] = *p.Priority
+	}
+	if p.AssigneeID != nil {
+		updates["assignee_id"] = *p.AssigneeID
+	}
+	if p.DueDate != nil {
+		updates["due_date"] = *p.DueDate
+	}
+	if p.IterationID != nil {
+		it, err := w.store.GetIteration(tx, *p.IterationID)
+		if err != nil {
+			return nil, proto.ErrValidation("iteration_id", "not found")
+		}
+		issueForValidation, err := w.store.GetIssue(tx, p.IssueID)
+		if err != nil {
+			return nil, proto.ErrNotFound("issue", p.IssueID)
+		}
+		if it.ProjectID != issueForValidation.ProjectID {
+			return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
+		}
+		updates["iteration_id"] = *p.IterationID
+	}
+	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	if p.Labels != nil {
+		if err := w.store.ReplaceIssueLabels(tx, p.IssueID, p.Labels); err != nil {
+			return nil, toRPC(err)
+		}
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "update_field",
+		FieldChanged: "fields",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueUpdateStateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	if issue.DeletedAt != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+
+	fromState := issue.State
+	if rpcErr := ValidateStateTransition(fromState, p.State, true); rpcErr != nil {
+		return nil, rpcErr
+	}
+
+	if NeedsBlockerCheck(fromState, p.State) {
+		ids, keys, err := w.store.GetBlockingIssueIDs(tx, p.IssueID)
+		if err != nil {
+			return nil, toRPC(err)
+		}
+		if len(ids) > 0 {
+			return nil, proto.ErrBlockerPending(ids, keys)
+		}
+	}
+
+	newVersion, err := w.store.UpdateIssueState(tx, p.IssueID, p.State, p.ExpectedVersion)
+	if err != nil {
+		return nil, toRPC(err)
+	}
+
+	now := NowMS()
+	actorID := "__system__"
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      actorID,
+		Scope:        "issue",
+		EventType:    "update_state",
+		FieldChanged: "state",
+		OldValue:     &fromState,
+		NewValue:     &p.State,
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+
+	if p.State == proto.StateDone {
+		if err := w.rollup.UpwardRollup(tx, p.IssueID, actorID, w.store, w.hmacKey); err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+	}
+
+	if fromState == proto.StateDone && p.State != proto.StateDone {
+		if err := w.rollup.DownwardReopen(tx, p.IssueID, actorID, w.store, w.hmacKey); err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+	}
+
+	if p.State == proto.StateInProgress && fromState != proto.StateInProgress {
+		if err := w.rollup.DownwardStart(tx, p.IssueID, actorID, w.store, w.hmacKey); err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+	}
+
+	return reply(proto.IssueUpdateStateResult{
+		ID:      p.IssueID,
+		State:   p.State,
+		Version: newVersion,
+	})
+}
+
+func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueDeleteParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+
+	children, err := w.store.GetIssueChildren(tx, p.IssueID)
+	if err != nil {
+		return nil, toRPC(err)
+	}
+	for _, child := range children {
+		if child.DeletedAt == nil {
+			grandparent, _ := w.store.GetIssueParentID(tx, p.IssueID)
+			if grandparent != nil {
+				if _, err := w.rollup.CheckNestingDepth(tx, *grandparent); err != nil {
+					return nil, toRPC(err)
+				}
+			}
+			if _, err := w.store.ReparentChildren(tx, p.IssueID, grandparent); err != nil {
+				return nil, toRPC(err)
+			}
+			break
+		}
+	}
+	if err := w.store.SoftDeleteIssue(tx, p.IssueID, "__system__"); err != nil {
+		return nil, toRPC(err)
+	}
+
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   &p.IssueID,
+		ActorID:   "__system__",
+		Scope:     "issue",
+		EventType: "delete_issue",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueRestoreParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := w.store.RestoreIssue(tx, p.IssueID); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   &p.IssueID,
+		ActorID:   "__system__",
+		Scope:     "issue",
+		EventType: "restore_issue",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueReparentParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.ParentID != nil {
+		parent, err := w.store.GetIssue(tx, *p.ParentID)
+		if err != nil {
+			return nil, proto.ErrNotFound("issue", *p.ParentID)
+		}
+		if parent.DeletedAt != nil {
+			return nil, proto.ErrNotFound("issue", *p.ParentID)
+		}
+		depth, err := w.rollup.CheckNestingDepth(tx, *p.ParentID)
+		if err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+		if depth >= w.rollup.config.MaxNestingDepth {
+			return nil, proto.ErrValidation("parent_id", "max nesting depth exceeded")
+		}
+	}
+	if _, err := w.store.ReparentIssue(tx, p.IssueID, p.ParentID, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   &p.IssueID,
+		ActorID:   "__system__",
+		Scope:     "issue",
+		EventType: "reparent",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueSetAssigneeParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{"assignee_id": p.ActorID}
+	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, 0); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "assign",
+		FieldChanged: "assignee_id",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueSetPriority(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueSetPriorityParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{"priority": p.Priority}
+	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "set_priority",
+		FieldChanged: "priority",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueSetDueParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{"due_date": p.DueDate}
+	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "set_due",
+		FieldChanged: "due_date",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIssueChangeIteration(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IssueChangeIterationParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.IterationID != nil {
+		it, err := w.store.GetIteration(tx, *p.IterationID)
+		if err != nil {
+			return nil, proto.ErrValidation("iteration_id", "not found")
+		}
+		issue, err := w.store.GetIssue(tx, p.IssueID)
+		if err != nil {
+			return nil, proto.ErrNotFound("issue", p.IssueID)
+		}
+		if it.ProjectID != issue.ProjectID {
+			return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
+		}
+	}
+	updates := map[string]interface{}{"iteration_id": p.IterationID}
+	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	issue, err := w.store.GetIssue(tx, p.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", p.IssueID)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "change_iteration",
+		FieldChanged: "iteration_id",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(issue)
+}
+
+func (w *Writer) execIterationCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IterationCreateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.ProjectID == "" {
+		return nil, proto.ErrValidation("project_id", "required")
+	}
+	if p.Name == "" {
+		return nil, proto.ErrValidation("name", "required")
+	}
+	now := NowMS()
+	id := NewUUIDv7()
+	it := &proto.Iteration{
+		ID:        id,
+		ProjectID: p.ProjectID,
+		Name:      p.Name,
+		StartDate: p.StartDate,
+		EndDate:   p.EndDate,
+		Version:   1,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := w.store.CreateIteration(tx, it); err != nil {
+		return nil, toRPC(err)
+	}
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "create_iteration",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(it)
+}
+
+func (w *Writer) execIterationUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IterationUpdateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{}
+	if p.Name != nil {
+		updates["name"] = *p.Name
+	}
+	if p.StartDate != nil {
+		updates["start_date"] = *p.StartDate
+	}
+	if p.EndDate != nil {
+		updates["end_date"] = *p.EndDate
+	}
+	if _, err := w.store.UpdateIteration(tx, p.IterationID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	it, err := w.store.GetIteration(tx, p.IterationID)
+	if err != nil {
+		return nil, proto.ErrNotFound("iteration", p.IterationID)
+	}
+	return reply(it)
+}
+
+func (w *Writer) execIterationDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.IterationDeleteParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := w.store.UnlinkIterationIssues(tx, p.IterationID); err != nil {
+		return nil, toRPC(err)
+	}
+	if err := w.store.DeleteIteration(tx, p.IterationID); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "delete_iteration",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execLabelCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.LabelCreateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.ProjectID == "" {
+		return nil, proto.ErrValidation("project_id", "required")
+	}
+	if p.Name == "" {
+		return nil, proto.ErrValidation("name", "required")
+	}
+	now := NowMS()
+	id := NewUUIDv7()
+	label := &proto.Label{
+		ID:        id,
+		ProjectID: p.ProjectID,
+		Name:      p.Name,
+		Color:     p.Color,
+		Version:   1,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := w.store.CreateLabel(tx, label); err != nil {
+		return nil, toRPC(err)
+	}
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "create_label",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(label)
+}
+
+func (w *Writer) execLabelUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.LabelUpdateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	updates := map[string]interface{}{}
+	if p.Name != nil {
+		updates["name"] = *p.Name
+	}
+	if p.Color != nil {
+		updates["color"] = *p.Color
+	}
+	if _, err := w.store.UpdateLabel(tx, p.LabelID, updates, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	label, err := w.store.GetLabel(tx, p.LabelID)
+	if err != nil {
+		return nil, proto.ErrNotFound("label", p.LabelID)
+	}
+	return reply(label)
+}
+
+func (w *Writer) execLabelDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.LabelDeleteParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := w.store.DeleteLabel(tx, p.LabelID); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "delete_label",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.LabelAssignParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	for _, lid := range p.LabelIDs {
+		if err := w.store.AssignLabel(tx, p.IssueID, lid); err != nil {
+			return nil, toRPC(err)
+		}
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "add_label",
+		FieldChanged: "labels",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.LabelUnassignParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	for _, lid := range p.LabelIDs {
+		if err := w.store.UnassignLabel(tx, p.IssueID, lid); err != nil {
+			return nil, toRPC(err)
+		}
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "remove_label",
+		FieldChanged: "labels",
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.DependencyAddParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	wouldCycle, _, err := CheckCycle(tx, p.BlockingIssueID, p.BlockedIssueID, DefaultDepthCap)
+	if err != nil {
+		var rpcErr *proto.RPCError
+		if errors.As(err, &rpcErr) {
+			return nil, rpcErr
+		}
+		return nil, proto.ErrInternal(err.Error())
+	}
+	if wouldCycle {
+		return nil, proto.ErrCycleDetected(p.BlockingIssueID, p.BlockedIssueID)
+	}
+	if err := w.store.AddDependency(tx, p.BlockingIssueID, p.BlockedIssueID); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   &p.BlockedIssueID,
+		ActorID:   "__system__",
+		Scope:     "issue",
+		EventType: "add_dependency",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]string{
+		"blocking_issue_id": p.BlockingIssueID,
+		"blocked_issue_id":  p.BlockedIssueID,
+	})
+}
+
+func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.DependencyRemoveParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := w.store.RemoveDependency(tx, p.BlockingIssueID, p.BlockedIssueID); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   &p.BlockedIssueID,
+		ActorID:   "__system__",
+		Scope:     "issue",
+		EventType: "remove_dependency",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.CommentAddParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.IssueID == "" {
+		return nil, proto.ErrValidation("issue_id", "required")
+	}
+	if p.AuthorID == "" {
+		return nil, proto.ErrValidation("author_id", "required")
+	}
+	if p.Body == "" {
+		return nil, proto.ErrValidation("body", "required")
+	}
+	if len(p.Body) > 65536 {
+		return nil, proto.ErrValidation("body", "max 64 KiB")
+	}
+	now := NowMS()
+	id := NewUUIDv7()
+	comment := &proto.IssueComment{
+		ID:        id,
+		IssueID:   p.IssueID,
+		AuthorID:  p.AuthorID,
+		Body:      p.Body,
+		Version:   1,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := w.store.CreateComment(tx, comment); err != nil {
+		return nil, toRPC(err)
+	}
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &p.IssueID,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "add_comment",
+		FieldChanged: id,
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(comment)
+}
+
+func (w *Writer) execCommentUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.CommentUpdateParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if _, err := w.store.UpdateComment(tx, p.CommentID, p.Body, p.ExpectedVersion); err != nil {
+		return nil, toRPC(err)
+	}
+	comment, err := w.store.GetComment(tx, p.CommentID)
+	if err != nil {
+		return nil, proto.ErrNotFound("comment", p.CommentID)
+	}
+	now := NowMS()
+	ci := comment.IssueID
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &ci,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "update_comment",
+		FieldChanged: p.CommentID,
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(comment)
+}
+
+func (w *Writer) execCommentDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.CommentDeleteParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	comment, err := w.store.GetComment(tx, p.CommentID)
+	if err != nil {
+		return nil, proto.ErrNotFound("comment", p.CommentID)
+	}
+	if err := w.store.DeleteComment(tx, p.CommentID); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	ci := comment.IssueID
+	act := &proto.Activity{
+		ID:           NewUUIDv7(),
+		IssueID:      &ci,
+		ActorID:      "__system__",
+		Scope:        "issue",
+		EventType:    "delete_comment",
+		FieldChanged: p.CommentID,
+		CreatedAt:    now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+type agentCreatePayload struct {
+	Actor     *proto.Actor `json:"actor"`
+	TokenHash string       `json:"token_hash"`
+}
+
+func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	var p agentCreatePayload
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if p.Actor == nil {
+		return nil, proto.ErrValidation("actor", "required")
+	}
+	if err := w.store.CreateActor(tx, p.Actor, p.TokenHash); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "agent_token_issued",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+	var p proto.AgentRevokeParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if err := w.store.RevokeActor(tx, p.ID); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   "__system__",
+		Scope:     "system",
+		EventType: "agent_revoked",
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(map[string]bool{"success": true})
+}
