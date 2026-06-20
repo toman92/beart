@@ -3,12 +3,20 @@ package core
 import (
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+//go:embed migrations/001_init.sql
+var migration001SQL string
+
+func MigrationSQL() string {
+	return migration001SQL
+}
 
 type Migration struct {
 	Version  int
