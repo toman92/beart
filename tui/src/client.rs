@@ -14,10 +14,14 @@ pub struct Client {
     write_stream: Arc<Mutex<UnixStream>>,
     read_handle: Option<JoinHandle<()>>,
     pending: Arc<Mutex<HashMap<String, Sender<ResponseEnvelope>>>>,
+    #[allow(dead_code)]
     notif_tx: Sender<NotificationEnvelope>,
     pub notif_rx: Receiver<NotificationEnvelope>,
+    #[allow(dead_code)]
     pub actor: proto::Actor,
+    #[allow(dead_code)]
     pub protocol_version: i32,
+    #[allow(dead_code)]
     pub server_info: proto::ServerInfo,
 }
 
@@ -27,6 +31,7 @@ pub(crate) struct ResponseEnvelope {
 
 #[derive(Debug, Clone)]
 pub struct NotificationEnvelope {
+    #[allow(dead_code)]
     pub raw: Vec<u8>,
     pub notification: proto::Notification,
 }
@@ -35,6 +40,7 @@ pub struct NotificationEnvelope {
 pub struct ClientError {
     pub code: i32,
     pub message: String,
+    #[allow(dead_code)]
     pub data: Option<serde_json::Value>,
 }
 
@@ -204,25 +210,6 @@ pub fn call_method(
             })
         }
     }
-}
-
-pub fn call_typed<T: serde::de::DeserializeOwned>(
-    client: &Client,
-    method: &str,
-    params: Option<serde_json::Value>,
-) -> Result<T> {
-    let response = call_method(&client.write_stream, &client.pending, method, params)?;
-    if let Some(err) = response.error {
-        bail!(ClientError {
-            code: err.code,
-            message: err.message,
-            data: err.data,
-        });
-    }
-    let value = response
-        .result
-        .context("missing result in response")?;
-    Ok(serde_json::from_value(value)?)
 }
 
 fn read_loop(

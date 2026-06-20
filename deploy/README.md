@@ -44,6 +44,7 @@ cp bin/* ~/.local/bin/
 chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
 
 mkdir -p ~/.config/systemd/user
+mkdir -p ~/.config/systemd/user
 cp deploy/systemd/beart-daemon.service ~/.config/systemd/user/
 cp deploy/systemd/beart-daemon.socket ~/.config/systemd/user/
 
