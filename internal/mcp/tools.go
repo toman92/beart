@@ -1,0 +1,877 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/tomanator/beart/internal/client"
+	"github.com/tomanator/beart/internal/proto"
+)
+
+func RegisterTools(s *Server) {
+	tools := []*RegisteredTool{
+		createProjectTool(),
+		listProjectsTool(),
+		getProjectTool(),
+		createIssueTool(),
+		updateIssueTool(),
+		updateIssueStateTool(),
+		getIssueTool(),
+		getIssueTreeTool(),
+		listIssuesTool(),
+		searchIssuesTool(),
+		addDependencyTool(),
+		removeDependencyTool(),
+		listDependenciesTool(),
+		addCommentTool(),
+		updateCommentTool(),
+		listCommentsTool(),
+		manageLabelsTool(),
+		listIterationsTool(),
+		createIterationTool(),
+		listActivitiesTool(),
+	}
+	for _, t := range tools {
+		s.tools[t.Definition.Name] = t
+	}
+}
+
+func stringArg(args map[string]any, key string) string {
+	v, _ := args[key].(string)
+	return v
+}
+
+func stringPtrArg(args map[string]any, key string) *string {
+	v, ok := args[key].(string)
+	if !ok || v == "" {
+		return nil
+	}
+	return &v
+}
+
+func stringSliceArg(args map[string]any, key string) []string {
+	v, ok := args[key].([]any)
+	if !ok {
+		return nil
+	}
+	res := make([]string, 0, len(v))
+	for _, item := range v {
+		if s, ok := item.(string); ok {
+			res = append(res, s)
+		}
+	}
+	return res
+}
+
+func intArg(args map[string]any, key string) int {
+	v, _ := args[key].(float64)
+	return int(v)
+}
+
+func toolResultFromAny(label string, v any) *ToolResult {
+	return &ToolResult{
+		Content: []ContentBlock{
+			{Type: "text", Text: label},
+			{Type: "application/json", JSON: v},
+		},
+	}
+}
+
+func textResult(text string) *ToolResult {
+	return &ToolResult{
+		Content: []ContentBlock{
+			{Type: "text", Text: text},
+		},
+	}
+}
+
+func callDaemon(ctx context.Context, cl *client.Client, method string, params any, result any) *ToolResult {
+	err := cl.Call(ctx, method, params, result)
+	if err != nil {
+		tr := mapDaemonError(method, err)
+		if tr != nil {
+			return tr
+		}
+		return nil
+	}
+	return nil
+}
+
+func createProjectTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "create_project",
+			Description: "Create a project with a name and identifier",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name":                 map[string]any{"type": "string", "description": "Project display name"},
+					"identifier":           map[string]any{"type": "string", "description": "Project key/identifier (2-5 chars, e.g. ENG)"},
+					"description":          map[string]any{"type": "string", "description": "Project description"},
+					"auto_complete_parent": map[string]any{"type": "string", "description": "Auto-complete behavior: review, done, or off"},
+					"auto_reopen_parent":   map[string]any{"type": "boolean", "description": "Auto-reopen parent when child is reopened"},
+					"idempotency_key":      map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"name", "identifier"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.ProjectCreateParams{
+				Name:        stringArg(args, "name"),
+				Identifier:  stringArg(args, "identifier"),
+				Description: stringArg(args, "description"),
+			}
+			if v := stringArg(args, "auto_complete_parent"); v != "" {
+				params.AutoCompleteParent = v
+			}
+			if v, ok := args["auto_reopen_parent"].(bool); ok {
+				params.AutoReopenParent = &v
+			}
+			params.IdempotencyKey = stringArg(args, "idempotency_key")
+
+			result := &proto.Project{}
+			if tr := callDaemon(ctx, cl, proto.MethodProjectCreate, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Created project %s (%s)", result.Name, result.Identifier), result)
+		},
+	}
+}
+
+func listProjectsTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "list_projects",
+			Description: "List projects with pagination",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit":  map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
+					"cursor": map[string]any{"type": "string", "description": "Pagination cursor"},
+					"sort":   map[string]any{"type": "string", "description": "Sort field: updated_at, created_at, name"},
+					"order":  map[string]any{"type": "string", "description": "Sort order: asc or desc"},
+				},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.ProjectListParams{
+				PageRequest: proto.PageRequest{
+					Limit:  intArg(args, "limit"),
+					Cursor: stringArg(args, "cursor"),
+					Sort:   stringArg(args, "sort"),
+					Order:  stringArg(args, "order"),
+				},
+			}
+			result := &proto.PageResponse[proto.Project]{}
+			if tr := callDaemon(ctx, cl, proto.MethodProjectList, params, result); tr != nil {
+				return tr
+			}
+			pageResult := map[string]any{
+				"items":       result.Items,
+				"nextCursor":  result.NextCursor,
+			}
+			label := fmt.Sprintf("Found %d projects", len(result.Items))
+			if result.NextCursor != "" {
+				label += ", more results available"
+			}
+			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
+
+func getProjectTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "get_project",
+			Description: "Get a project by ID or identifier",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id": map[string]any{"type": "string", "description": "Project UUID or identifier (e.g. ENG)"},
+				},
+				"required": []string{"project_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.ProjectGetParams{
+				ProjectID: stringArg(args, "project_id"),
+			}
+			result := &proto.Project{}
+			if tr := callDaemon(ctx, cl, proto.MethodProjectGet, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Project: %s (%s)", result.Name, result.Identifier), result)
+		},
+	}
+}
+
+func createIssueTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "create_issue",
+			Description: "Create a new issue in a project",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":     map[string]any{"type": "string", "description": "Project UUID"},
+					"title":          map[string]any{"type": "string", "description": "Issue title (max 512 chars)"},
+					"description":    map[string]any{"type": "string", "description": "Issue description in markdown"},
+					"state":          map[string]any{"type": "string", "description": "Initial state: backlog, todo, in_progress, review, done"},
+					"priority":       map[string]any{"type": "string", "description": "Priority: urgent, high, medium, low, none"},
+					"parent_id":      map[string]any{"type": "string", "description": "Parent issue UUID for sub-tasks"},
+					"iteration_id":   map[string]any{"type": "string", "description": "Iteration UUID"},
+					"assignee_id":    map[string]any{"type": "string", "description": "Actor UUID to assign"},
+					"due_date":       map[string]any{"type": "string", "description": "Due date (YYYY-MM-DD)"},
+					"labels":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to attach"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"project_id", "title"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IssueCreateParams{
+				ProjectID:    stringArg(args, "project_id"),
+				Title:        stringArg(args, "title"),
+				Description:  stringArg(args, "description"),
+				State:        stringArg(args, "state"),
+				Priority:     stringArg(args, "priority"),
+				ParentID:     stringPtrArg(args, "parent_id"),
+				IterationID:  stringPtrArg(args, "iteration_id"),
+				AssigneeID:   stringPtrArg(args, "assignee_id"),
+				DueDate:      stringPtrArg(args, "due_date"),
+				Labels:       stringSliceArg(args, "labels"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			result := &proto.Issue{}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueCreate, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Created %s: %s", result.IssueKey, result.Title), result)
+		},
+	}
+}
+
+func updateIssueTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "update_issue",
+			Description: "Update an issue's fields",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id":         map[string]any{"type": "string", "description": "Issue UUID"},
+					"title":            map[string]any{"type": "string", "description": "New title"},
+					"description":      map[string]any{"type": "string", "description": "New description in markdown"},
+					"priority":         map[string]any{"type": "string", "description": "Priority: urgent, high, medium, low, none"},
+					"assignee_id":      map[string]any{"type": "string", "description": "Actor UUID to assign"},
+					"due_date":         map[string]any{"type": "string", "description": "Due date (YYYY-MM-DD)"},
+					"iteration_id":     map[string]any{"type": "string", "description": "Iteration UUID"},
+					"labels":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to set"},
+					"expected_version": map[string]any{"type": "number", "description": "Optimistic concurrency version"},
+					"idempotency_key":  map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IssueUpdateParams{
+				IssueID:        stringArg(args, "issue_id"),
+				Title:          stringPtrArg(args, "title"),
+				Description:    stringPtrArg(args, "description"),
+				Priority:       stringPtrArg(args, "priority"),
+				AssigneeID:     stringPtrArg(args, "assignee_id"),
+				DueDate:        stringPtrArg(args, "due_date"),
+				IterationID:    stringPtrArg(args, "iteration_id"),
+				Labels:         stringSliceArg(args, "labels"),
+				ExpectedVersion: intArg(args, "expected_version"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			result := &proto.Issue{}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueUpdate, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Updated %s", result.IssueKey), result)
+		},
+	}
+}
+
+func updateIssueStateTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "update_issue_state",
+			Description: "Transition an issue's state (blocker-checked)",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id":         map[string]any{"type": "string", "description": "Issue UUID"},
+					"state":            map[string]any{"type": "string", "description": "Target state: backlog, todo, in_progress, review, done"},
+					"expected_version": map[string]any{"type": "number", "description": "Optimistic concurrency version"},
+					"idempotency_key":  map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"issue_id", "state"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IssueUpdateStateParams{
+				IssueID:         stringArg(args, "issue_id"),
+				State:           stringArg(args, "state"),
+				ExpectedVersion: intArg(args, "expected_version"),
+				IdempotencyKey:  stringArg(args, "idempotency_key"),
+			}
+			result := &proto.IssueUpdateStateResult{}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueUpdateState, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Issue %s → %s", result.ID[:8], result.State), result)
+		},
+	}
+}
+
+func getIssueTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "get_issue",
+			Description: "Get an issue with refs and counts (not full nested expansion)",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id": map[string]any{"type": "string", "description": "Issue UUID or issue key (e.g. ENG-104)"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IssueGetParams{
+				IssueID: stringArg(args, "issue_id"),
+			}
+			result := &proto.IssueGetResult{}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueGet, params, result); tr != nil {
+				return tr
+			}
+			out := map[string]any{
+				"issue": result.Issue,
+				"refs": map[string]any{
+					"parent":       result.Refs.Parent,
+					"child_count":  result.Refs.ChildCount,
+					"children":     result.Refs.Children,
+					"blocking":     result.Refs.Blocking,
+					"blocked_by":   result.Refs.BlockedBy,
+					"labels":       result.Refs.Labels,
+					"is_blocked":   len(result.Refs.BlockedBy) > 0,
+				},
+			}
+			label := fmt.Sprintf("%s: %s [%s]", result.Issue.IssueKey, result.Issue.Title, result.Issue.State)
+			return toolResultFromAny(label, out)
+		},
+	}
+}
+
+func getIssueTreeTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "get_issue_tree",
+			Description: "Full nested expansion of an issue's sub-tree",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id": map[string]any{"type": "string", "description": "Issue UUID"},
+					"depth":    map[string]any{"type": "number", "description": "Max nesting depth (default: full)"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IssueGetTreeParams{
+				IssueID: stringArg(args, "issue_id"),
+				Depth:   intArg(args, "depth"),
+			}
+			result := &proto.IssueTreeResult{}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueGetTree, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Tree for %s", result.Issue.IssueKey), result)
+		},
+	}
+}
+
+func listIssuesTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "list_issues",
+			Description: "List issues with rich filters and pagination",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit":        map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
+					"cursor":       map[string]any{"type": "string", "description": "Pagination cursor"},
+					"sort":         map[string]any{"type": "string", "description": "Sort field: updated_at, created_at, priority, due_date"},
+					"order":        map[string]any{"type": "string", "description": "Sort order: asc or desc"},
+					"project_id":   map[string]any{"type": "string", "description": "Filter by project UUID"},
+					"state":        map[string]any{"type": "string", "description": "Filter by state: backlog, todo, in_progress, review, done"},
+					"assignee_id":  map[string]any{"type": "string", "description": "Filter by assignee UUID"},
+					"label_id":     map[string]any{"type": "string", "description": "Filter by label UUID"},
+					"priority":     map[string]any{"type": "string", "description": "Filter by priority: urgent, high, medium, low, none"},
+					"iteration_id": map[string]any{"type": "string", "description": "Filter by iteration UUID"},
+					"parent_id":    map[string]any{"type": "string", "description": "Filter by parent issue UUID"},
+					"due_before":   map[string]any{"type": "string", "description": "Filter: due before date (YYYY-MM-DD)"},
+					"due_after":    map[string]any{"type": "string", "description": "Filter: due after date (YYYY-MM-DD)"},
+					"has_parent":   map[string]any{"type": "boolean", "description": "Filter: has parent"},
+					"has_children": map[string]any{"type": "boolean", "description": "Filter: has children"},
+					"blocking":     map[string]any{"type": "boolean", "description": "Filter: issue blocks others"},
+					"blocked_by":   map[string]any{"type": "boolean", "description": "Filter: issue is blocked by others"},
+				},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			filter := proto.Filter{
+				ProjectID:   stringArg(args, "project_id"),
+				State:       stringArg(args, "state"),
+				AssigneeID:  stringArg(args, "assignee_id"),
+				LabelID:     stringArg(args, "label_id"),
+				Priority:    stringArg(args, "priority"),
+				IterationID: stringArg(args, "iteration_id"),
+				ParentID:    stringArg(args, "parent_id"),
+				DueBefore:   stringArg(args, "due_before"),
+				DueAfter:    stringArg(args, "due_after"),
+			}
+			if v, ok := args["has_parent"].(bool); ok {
+				filter.HasParent = &v
+			}
+			if v, ok := args["has_children"].(bool); ok {
+				filter.HasChildren = &v
+			}
+			if v, ok := args["blocking"].(bool); ok {
+				filter.Blocking = &v
+			}
+			if v, ok := args["blocked_by"].(bool); ok {
+				filter.BlockedBy = &v
+			}
+
+			params := proto.IssueListParams{
+				PageRequest: proto.PageRequest{
+					Limit:  intArg(args, "limit"),
+					Cursor: stringArg(args, "cursor"),
+					Sort:   stringArg(args, "sort"),
+					Order:  stringArg(args, "order"),
+					Filter: filter,
+				},
+			}
+			result := &proto.PageResponse[proto.Issue]{}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueList, params, result); tr != nil {
+				return tr
+			}
+			pageResult := map[string]any{
+				"items":      result.Items,
+				"nextCursor": result.NextCursor,
+			}
+			label := fmt.Sprintf("Found %d issues", len(result.Items))
+			if result.NextCursor != "" {
+				label += ", more results available"
+			}
+			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
+
+func searchIssuesTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "search_issues",
+			Description: "Full-text search across issues with snippet and rank",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":  map[string]any{"type": "string", "description": "Search query (FTS5 MATCH syntax)"},
+					"limit":  map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
+					"cursor": map[string]any{"type": "string", "description": "Pagination cursor"},
+				},
+				"required": []string{"query"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.SearchIssuesParams{
+				Query: stringArg(args, "query"),
+				PageRequest: proto.PageRequest{
+					Limit:  intArg(args, "limit"),
+					Cursor: stringArg(args, "cursor"),
+				},
+			}
+			result := &proto.PageResponse[proto.SearchResult]{}
+			if tr := callDaemon(ctx, cl, proto.MethodSearchIssues, params, result); tr != nil {
+				return tr
+			}
+			pageResult := map[string]any{
+				"items":      result.Items,
+				"nextCursor": result.NextCursor,
+			}
+			label := fmt.Sprintf("Found %d results for query", len(result.Items))
+			if result.NextCursor != "" {
+				label += ", more results available"
+			}
+			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
+
+func addDependencyTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "add_dependency",
+			Description: "Add a blocking dependency (X blocks Y)",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"blocking_issue_id": map[string]any{"type": "string", "description": "Issue UUID that blocks"},
+					"blocked_issue_id":  map[string]any{"type": "string", "description": "Issue UUID that is blocked"},
+					"idempotency_key":   map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"blocking_issue_id", "blocked_issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.DependencyAddParams{
+				BlockingIssueID: stringArg(args, "blocking_issue_id"),
+				BlockedIssueID:  stringArg(args, "blocked_issue_id"),
+				IdempotencyKey:  stringArg(args, "idempotency_key"),
+			}
+			result := map[string]any{}
+			if tr := callDaemon(ctx, cl, proto.MethodDependencyAdd, params, &result); tr != nil {
+				return tr
+			}
+			label := fmt.Sprintf("Dependency added: %s blocks %s", params.BlockingIssueID[:8], params.BlockedIssueID[:8])
+			return toolResultFromAny(label, result)
+		},
+	}
+}
+
+func removeDependencyTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "remove_dependency",
+			Description: "Remove a dependency edge",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"blocking_issue_id": map[string]any{"type": "string", "description": "Issue UUID that blocks"},
+					"blocked_issue_id":  map[string]any{"type": "string", "description": "Issue UUID that is blocked"},
+					"idempotency_key":   map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"blocking_issue_id", "blocked_issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.DependencyRemoveParams{
+				BlockingIssueID: stringArg(args, "blocking_issue_id"),
+				BlockedIssueID:  stringArg(args, "blocked_issue_id"),
+				IdempotencyKey:  stringArg(args, "idempotency_key"),
+			}
+			result := map[string]any{}
+			if tr := callDaemon(ctx, cl, proto.MethodDependencyRemove, params, &result); tr != nil {
+				return tr
+			}
+			label := fmt.Sprintf("Dependency removed: %s no longer blocks %s", params.BlockingIssueID[:8], params.BlockedIssueID[:8])
+			return toolResultFromAny(label, result)
+		},
+	}
+}
+
+func listDependenciesTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "list_dependencies",
+			Description: "List blocking/blocked-by for an issue",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id": map[string]any{"type": "string", "description": "Issue UUID"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.DependencyListParams{
+				IssueID: stringArg(args, "issue_id"),
+			}
+			result := &proto.DependencyListResult{}
+			if tr := callDaemon(ctx, cl, proto.MethodDependencyList, params, result); tr != nil {
+				return tr
+			}
+			blockingCount := len(result.Blocking)
+			blockedByCount := len(result.BlockedBy)
+			label := fmt.Sprintf("Blocking: %d, Blocked by: %d", blockingCount, blockedByCount)
+			return toolResultFromAny(label, result)
+		},
+	}
+}
+
+func addCommentTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "add_comment",
+			Description: "Add a markdown comment to an issue",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id":       map[string]any{"type": "string", "description": "Issue UUID"},
+					"body":           map[string]any{"type": "string", "description": "Comment body in markdown (max 64 KiB)"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"issue_id", "body"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			actor := cl.Actor()
+			params := proto.CommentAddParams{
+				IssueID:        stringArg(args, "issue_id"),
+				AuthorID:       actor.ID,
+				Body:           stringArg(args, "body"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			result := &proto.IssueComment{}
+			if tr := callDaemon(ctx, cl, proto.MethodCommentAdd, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Comment added to issue %s", result.IssueID[:8]), result)
+		},
+	}
+}
+
+func updateCommentTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "update_comment",
+			Description: "Update a comment",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"comment_id":       map[string]any{"type": "string", "description": "Comment UUID"},
+					"body":             map[string]any{"type": "string", "description": "New comment body in markdown"},
+					"expected_version": map[string]any{"type": "number", "description": "Optimistic concurrency version"},
+					"idempotency_key":  map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"comment_id", "body"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.CommentUpdateParams{
+				CommentID:        stringArg(args, "comment_id"),
+				Body:             stringArg(args, "body"),
+				ExpectedVersion:  intArg(args, "expected_version"),
+				IdempotencyKey:   stringArg(args, "idempotency_key"),
+			}
+			result := &proto.IssueComment{}
+			if tr := callDaemon(ctx, cl, proto.MethodCommentUpdate, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Comment %s updated", result.ID[:8]), result)
+		},
+	}
+}
+
+func listCommentsTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "list_comments",
+			Description: "List comments for an issue with pagination",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id": map[string]any{"type": "string", "description": "Issue UUID"},
+					"limit":    map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
+					"cursor":   map[string]any{"type": "string", "description": "Pagination cursor"},
+					"sort":     map[string]any{"type": "string", "description": "Sort field: created_at, updated_at"},
+					"order":    map[string]any{"type": "string", "description": "Sort order: asc or desc"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.CommentListParams{
+				IssueID: stringArg(args, "issue_id"),
+				PageRequest: proto.PageRequest{
+					Limit:  intArg(args, "limit"),
+					Cursor: stringArg(args, "cursor"),
+					Sort:   stringArg(args, "sort"),
+					Order:  stringArg(args, "order"),
+				},
+			}
+			result := &proto.PageResponse[proto.IssueComment]{}
+			if tr := callDaemon(ctx, cl, proto.MethodCommentList, params, result); tr != nil {
+				return tr
+			}
+			pageResult := map[string]any{
+				"items":      result.Items,
+				"nextCursor": result.NextCursor,
+			}
+			label := fmt.Sprintf("Found %d comments", len(result.Items))
+			if result.NextCursor != "" {
+				label += ", more results available"
+			}
+			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
+
+func manageLabelsTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "manage_labels",
+			Description: "Add or remove labels on an issue",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id":      map[string]any{"type": "string", "description": "Issue UUID"},
+					"add_labels":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to add"},
+					"remove_labels": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to remove"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			issueID := stringArg(args, "issue_id")
+			addLabels := stringSliceArg(args, "add_labels")
+			removeLabels := stringSliceArg(args, "remove_labels")
+
+			if len(addLabels) > 0 {
+				assignParams := proto.LabelAssignParams{
+					IssueID:  issueID,
+					LabelIDs: addLabels,
+				}
+				if tr := callDaemon(ctx, cl, proto.MethodLabelAssign, assignParams, nil); tr != nil {
+					return tr
+				}
+			}
+			if len(removeLabels) > 0 {
+				unassignParams := proto.LabelUnassignParams{
+					IssueID:  issueID,
+					LabelIDs: removeLabels,
+				}
+				if tr := callDaemon(ctx, cl, proto.MethodLabelUnassign, unassignParams, nil); tr != nil {
+					return tr
+				}
+			}
+
+			added := len(addLabels)
+			removed := len(removeLabels)
+			label := fmt.Sprintf("Labels updated on %s: %d added, %d removed", issueID[:8], added, removed)
+			return toolResultFromAny(label, map[string]any{
+				"issue_id":      issueID,
+				"add_labels":    addLabels,
+				"remove_labels": removeLabels,
+			})
+		},
+	}
+}
+
+func listIterationsTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "list_iterations",
+			Description: "List iterations for a project",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id": map[string]any{"type": "string", "description": "Project UUID"},
+					"limit":      map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
+					"cursor":     map[string]any{"type": "string", "description": "Pagination cursor"},
+				},
+				"required": []string{"project_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IterationListParams{
+				ProjectID: stringArg(args, "project_id"),
+				PageRequest: proto.PageRequest{
+					Limit:  intArg(args, "limit"),
+					Cursor: stringArg(args, "cursor"),
+				},
+			}
+			result := &proto.PageResponse[proto.Iteration]{}
+			if tr := callDaemon(ctx, cl, proto.MethodIterationList, params, result); tr != nil {
+				return tr
+			}
+			pageResult := map[string]any{
+				"items":      result.Items,
+				"nextCursor": result.NextCursor,
+			}
+			label := fmt.Sprintf("Found %d iterations", len(result.Items))
+			if result.NextCursor != "" {
+				label += ", more results available"
+			}
+			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
+
+func createIterationTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "create_iteration",
+			Description: "Create an iteration (sprint) for a project",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":      map[string]any{"type": "string", "description": "Project UUID"},
+					"name":            map[string]any{"type": "string", "description": "Iteration name"},
+					"start_date":      map[string]any{"type": "string", "description": "Start date (YYYY-MM-DD)"},
+					"end_date":        map[string]any{"type": "string", "description": "End date (YYYY-MM-DD)"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
+				},
+				"required": []string{"project_id", "name", "start_date", "end_date"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IterationCreateParams{
+				ProjectID:      stringArg(args, "project_id"),
+				Name:           stringArg(args, "name"),
+				StartDate:      stringArg(args, "start_date"),
+				EndDate:        stringArg(args, "end_date"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			result := &proto.Iteration{}
+			if tr := callDaemon(ctx, cl, proto.MethodIterationCreate, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Created iteration %s", result.Name), result)
+		},
+	}
+}
+
+func listActivitiesTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "list_activities",
+			Description: "List audit history (by issue or global)",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id": map[string]any{"type": "string", "description": "Optional: filter by issue UUID"},
+					"limit":    map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
+					"cursor":   map[string]any{"type": "string", "description": "Pagination cursor"},
+				},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.AuditListActivitiesParams{
+				IssueID: stringArg(args, "issue_id"),
+				PageRequest: proto.PageRequest{
+					Limit:  intArg(args, "limit"),
+					Cursor: stringArg(args, "cursor"),
+				},
+			}
+			result := &proto.PageResponse[proto.Activity]{}
+			if tr := callDaemon(ctx, cl, proto.MethodAuditListActivities, params, result); tr != nil {
+				return tr
+			}
+			pageResult := map[string]any{
+				"items":      result.Items,
+				"nextCursor": result.NextCursor,
+			}
+			label := fmt.Sprintf("Found %d activities", len(result.Items))
+			if result.NextCursor != "" {
+				label += ", more results available"
+			}
+			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
