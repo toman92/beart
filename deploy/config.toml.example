@@ -1,0 +1,38 @@
+# Beart daemon configuration
+# See docs/ops.md for full documentation
+
+[daemon]
+socket_path = ""              # default: $XDG_RUNTIME_DIR/local-tracker/core.sock
+data_dir = ""                  # default: $XDG_DATA_HOME/local-tracker
+idle_timeout = "5m"
+max_connections = 64
+request_timeout = "30s"
+
+[limits]
+frame_max = "4MiB"
+body_max = "64KiB"
+title_max = 512
+max_nesting_depth = 10
+
+[rate_limit]
+enabled = false
+per_actor_writes_per_min = 0   # 0 = unset
+
+[backup]
+enabled = true
+schedule = "0 3 * * 0"          # weekly Sunday 03:00
+keep = 8
+
+[logging]
+level = "info"                  # debug | info | warn | error
+format = "json"                 # json | logfmt
+
+[policy]
+default_auto_complete_parent = "review"   # review | done | off
+default_auto_reopen_parent = true
+forbid_done_to_backlog = true
+
+[security]
+hmac_key_file = ""             # default: in config (0600) or keyring
+fail_closed_on_tamper = false
+audit_verify_schedule = "0 4 * * *"

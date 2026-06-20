@@ -1,0 +1,10 @@
+[Unit]
+Description=Beart daemon socket
+
+[Socket]
+ListenStream=%t/local-tracker/core.sock
+SocketUser=%U
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
