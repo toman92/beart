@@ -1,26 +1,29 @@
-# Beart — Design Documentation
+# Beart — Documentation
 
 Beart is a local-native issue tracker for Linux: a Linear-like but lighter tool for
 planning and tracking issues **across projects**, designed to be **heavily used by AI
 agents** via a robust MCP implementation. Target properties: efficient, lightweight,
 secure, low-footprint, maintainable, extensible, with a solid roadmap.
 
+## For users
+
+| Doc | Scope |
+|-----|-------|
+| **[../README.md](../README.md)** | Project overview, quick start, features, architecture summary |
+| **[usage.md](usage.md)** | Full usage guide: CLI commands, TUI keybindings, agent setup, workflows |
+| **[../deploy/README.md](../deploy/README.md)** | Installation, systemd, config, backups, troubleshooting |
+
+## For developers
+
 This directory is the **authoritative design** for implementation. The original
 `beart-architecture.md` at the repo root is the starting sketch and is **superseded** by
 these docs where they conflict.
 
-## How to use these docs
-
 - Read **`decisions.md` first** — it is the locked record of every architectural decision
   (ADR-style). All other docs elaborate those decisions; if a doc contradicts
   `decisions.md`, the decision log wins.
-- Implement roughly in this order: `architecture.md` → `schema.md` → `protocol.md` →
-  `state-and-dag.md` → `audit-and-deletion.md` → `mcp.md` → `tui.md`, with `security.md`,
-  `ops.md`, `testing.md` as cross-cutting references, and `roadmap.md` as the backlog.
 - Every "ROADMAP" item is explicitly out of v1 scope; do not implement it unless
   re-scoped.
-
-## Document index
 
 | Doc | Scope |
 |-----|-------|
