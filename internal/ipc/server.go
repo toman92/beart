@@ -1,0 +1,117 @@
+package ipc
+
+import (
+	"context"
+	"net"
+	"os"
+	"sync"
+
+	"github.com/tomanator/beart/internal/proto"
+)
+
+type Server struct {
+	handler        proto.Handler
+	tokenValidator TokenValidator
+	limits         Limits
+	listener       net.Listener
+	wg             sync.WaitGroup
+	mu             sync.Mutex
+	conns          map[*connection]struct{}
+	ctx            context.Context
+	cancel         context.CancelFunc
+}
+
+func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limits Limits) (*Server, error) {
+	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socketPath, 0600); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Server{
+		handler:        handler,
+		tokenValidator: tv,
+		limits:         limits,
+		listener:       listener,
+		conns:          make(map[*connection]struct{}),
+		ctx:            ctx,
+		cancel:         cancel,
+	}, nil
+}
+
+func (s *Server) Addr() net.Addr {
+	return s.listener.Addr()
+}
+
+func (s *Server) Serve() error {
+	for {
+		rawConn, err := s.listener.Accept()
+		if err != nil {
+			select {
+			case <-s.ctx.Done():
+				return s.ctx.Err()
+			default:
+				continue
+			}
+		}
+
+		s.mu.Lock()
+		if len(s.conns) >= s.limits.MaxConnections {
+			s.mu.Unlock()
+			rawConn.Close()
+			continue
+		}
+		conn := newConnection(s, rawConn)
+		s.conns[conn] = struct{}{}
+		s.mu.Unlock()
+
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			conn.handle()
+			s.removeConn(conn)
+		}()
+	}
+}
+
+func (s *Server) removeConn(conn *connection) {
+	s.mu.Lock()
+	delete(s.conns, conn)
+	s.mu.Unlock()
+}
+
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.cancel()
+	s.listener.Close()
+
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Server) Notify(event proto.Notification) {
+	s.mu.Lock()
+	conns := make([]*connection, 0, len(s.conns))
+	for conn := range s.conns {
+		conns = append(conns, conn)
+	}
+	s.mu.Unlock()
+
+	for _, conn := range conns {
+		conn.enqueueNotify(event)
+	}
+}
