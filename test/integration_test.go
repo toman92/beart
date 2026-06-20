@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tomanator/beart/internal/client"
-	"github.com/tomanator/beart/internal/core"
-	"github.com/tomanator/beart/internal/ipc"
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/client"
+	"github.com/toman92/beart/internal/core"
+	"github.com/toman92/beart/internal/ipc"
+	"github.com/toman92/beart/internal/proto"
 )
 
 // ---------------------------------------------------------------------------

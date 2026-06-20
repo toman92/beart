@@ -21,9 +21,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/tomanator/beart/internal/client"
-	"github.com/tomanator/beart/internal/core"
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/client"
+	"github.com/toman92/beart/internal/core"
+	"github.com/toman92/beart/internal/proto"
 	_ "modernc.org/sqlite"
 )
 
@@ -1722,7 +1722,7 @@ func installSystemdUnit() error {
 
 	unit := `[Unit]
 Description=Beart issue tracker daemon
-Documentation=https://github.com/tomanator/beart
+Documentation=https://github.com/toman92/beart
 
 [Service]
 ExecStart=%s/beartd

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tomanator/beart/internal/client"
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/client"
+	"github.com/toman92/beart/internal/proto"
 )
 
 func RegisterTools(s *Server) {

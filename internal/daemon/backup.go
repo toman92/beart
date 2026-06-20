@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/tomanator/beart/internal/core"
+	"github.com/toman92/beart/internal/core"
 )
 
 type BackupManager struct {

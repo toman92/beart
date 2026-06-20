@@ -11,13 +11,13 @@ MCP server (beart-mcp), and TUI.
 ## Quick Install
 
 ```bash
-curl -sL https://raw.githubusercontent.com/tomanator/beart/main/deploy/install.sh | bash
+curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
 ```
 
 Or download and inspect first:
 
 ```bash
-curl -sLO https://raw.githubusercontent.com/tomanator/beart/main/deploy/install.sh
+curl -sLO https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh
 chmod +x install.sh
 ./install.sh
 ```
@@ -32,7 +32,7 @@ The install script:
 ## Manual Install (build from source)
 
 ```bash
-git clone https://github.com/tomanator/beart.git
+git clone https://github.com/toman92/beart.git
 cd beart
 
 go build -o bin/ ./cmd/beart
@@ -120,7 +120,7 @@ cd beart && git pull
 go build -o ~/.local/bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
 
 # Or download the latest release:
-curl -sL -o ~/.local/bin/beart "https://github.com/tomanator/beart/releases/latest/download/beart-linux-amd64"
+curl -sL -o ~/.local/bin/beart "https://github.com/toman92/beart/releases/latest/download/beart-linux-amd64"
 chmod 0700 ~/.local/bin/beart
 # (repeat for beartd and beart-mcp)
 ```

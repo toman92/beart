@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tomanator/beart/internal/core"
-	"github.com/tomanator/beart/internal/ipc"
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/core"
+	"github.com/toman92/beart/internal/ipc"
+	"github.com/toman92/beart/internal/proto"
 )
 
 const Version = "0.1.0"

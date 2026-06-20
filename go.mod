@@ -1,4 +1,4 @@
-module github.com/tomanator/beart
+module github.com/toman92/beart
 
 go 1.25.0
 

@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/tomanator/beart/internal/client"
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/client"
+	"github.com/toman92/beart/internal/proto"
 )
 
 type Server struct {

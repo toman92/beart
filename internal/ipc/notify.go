@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/proto"
 )
 
 type subscription struct {

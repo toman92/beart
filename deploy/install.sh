@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO="tomanator/beart"
+REPO="toman92/beart"
 VERSION="${1:-latest}"
 
 if [[ "$VERSION" == "latest" ]]; then
