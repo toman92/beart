@@ -7,11 +7,12 @@ type WriteResult struct {
 	Error *RPCError
 }
 
-func NewWriteRequest(method string, params json.RawMessage) WriteRequest {
+func NewWriteRequest(method string, params json.RawMessage, actorID string) WriteRequest {
 	return WriteRequest{
-		Method: method,
-		Params: params,
-		Result: make(chan writeResult, 1),
+		Method:  method,
+		Params:  params,
+		ActorID: actorID,
+		Result:  make(chan writeResult, 1),
 	}
 }
 

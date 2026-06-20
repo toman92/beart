@@ -124,6 +124,7 @@ func (d *Daemon) initServices() error {
 	d.rollup = core.NewRollupEngine(rollupCfg)
 
 	d.writer = core.NewWriter(d.db.Writer, d.store, d.rollup, d.secrets.HMACKey)
+	d.writer.SetNotifier(d)
 	d.writer.Start()
 
 	d.handler = core.NewCoreHandler(d.db, d.store, d.search, d.writer, d.secrets.HMACKey)

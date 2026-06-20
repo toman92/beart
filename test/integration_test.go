@@ -92,23 +92,6 @@ func setupTestDaemon(t *testing.T) *testDaemon {
 		t.Fatalf("seed user actor: %v", err)
 	}
 
-	if _, err := tx.Exec("PRAGMA ignore_check_constraints=ON"); err != nil {
-		tx.Rollback()
-		t.Fatalf("disable check constraints: %v", err)
-	}
-	if _, err := tx.Exec(
-		`INSERT OR IGNORE INTO actors (id, name, kind, token_hash, capabilities, enabled, created_at, updated_at)
-		 VALUES (?, ?, 'user', ?, '{}', 1, ?, ?)`,
-		"__system__", "system", "system-token-hash", now, now,
-	); err != nil {
-		tx.Rollback()
-		t.Fatalf("seed system actor: %v", err)
-	}
-	if _, err := tx.Exec("PRAGMA ignore_check_constraints=OFF"); err != nil {
-		tx.Rollback()
-		t.Fatalf("enable check constraints: %v", err)
-	}
-
 	if err := core.CreateGenesis(tx, hmacKey, installID); err != nil {
 		tx.Rollback()
 		t.Fatalf("CreateGenesis: %v", err)
@@ -149,6 +132,8 @@ func setupTestDaemon(t *testing.T) *testDaemon {
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+
+	writer.SetNotifier(srv)
 
 	_, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -819,9 +804,7 @@ func TestEndToEnd_Idempotency(t *testing.T) {
 	}
 
 	if issue1.ID != issue2.ID {
-		t.Logf("idempotency not implemented: got different issue IDs (%s vs %s)", issue1.ID, issue2.ID)
-	} else {
-		t.Log("idempotency works: same issue ID returned")
+		t.Fatalf("idempotency failed: expected same issue ID for retry, got %s vs %s", issue1.ID, issue2.ID)
 	}
 }
 
@@ -856,16 +839,26 @@ func TestEndToEnd_Notifications(t *testing.T) {
 
 	select {
 	case n := <-notifCh:
-		t.Logf("received notification: method=%s, params=%s", n.Method, string(n.Params))
 		if n.Method == "" {
 			t.Error("notification has no method")
 		}
+		if n.Method != "issue.created" {
+			t.Errorf("expected issue.created notification, got %s", n.Method)
+		}
+		var evt proto.IssueEventParams
+		if err := json.Unmarshal(n.Params, &evt); err == nil {
+			if evt.IssueID != issueID {
+				t.Errorf("expected issue_id %s, got %s", issueID, evt.IssueID)
+			}
+			if evt.ActorID != td.userID {
+				t.Errorf("expected actor_id %s, got %s", td.userID, evt.ActorID)
+			}
+		} else {
+			t.Errorf("failed to unmarshal notification params: %v", err)
+		}
 	case <-time.After(3 * time.Second):
-		t.Logf("notification not received within timeout (feature may not be implemented in writer)")
+		t.Fatal("expected notification within timeout, but none received")
 	}
-
-	_ = issueID
-	_ = projID
 }
 
 // ---------------------------------------------------------------------------

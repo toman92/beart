@@ -13,6 +13,7 @@ type Writer struct {
 	store    *Store
 	rollup   *RollupEngine
 	hmacKey  []byte
+	notifier proto.Notifier
 	requests chan proto.WriteRequest
 }
 
@@ -41,6 +42,14 @@ func (w *Writer) loop() {
 }
 
 func (w *Writer) process(req proto.WriteRequest) {
+	if key := extractIdempotencyKey(req.Params); key != "" && req.ActorID != "" {
+		cached, err := w.store.GetIdempotency(w.db, req.ActorID, key)
+		if err == nil && cached != nil {
+			req.Result <- proto.NewWriteResult(json.RawMessage(cached), nil)
+			return
+		}
+	}
+
 	tx, err := w.db.Begin()
 	if err != nil {
 		req.Result <- proto.NewWriteResult(nil, proto.ErrInternal(err.Error()))
@@ -48,10 +57,17 @@ func (w *Writer) process(req proto.WriteRequest) {
 	}
 	defer tx.Rollback()
 
-	data, rpcErr := w.execute(tx, req.Method, req.Params)
+	data, rpcErr := w.execute(tx, req.Method, req.Params, req.ActorID)
 	if rpcErr != nil {
 		req.Result <- proto.NewWriteResult(nil, rpcErr)
 		return
+	}
+
+	if key := extractIdempotencyKey(req.Params); key != "" && req.ActorID != "" && data != nil {
+		if err := w.store.CacheIdempotency(tx, req.ActorID, key, req.Method, data); err != nil {
+			req.Result <- proto.NewWriteResult(nil, proto.ErrInternal(err.Error()))
+			return
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -59,7 +75,87 @@ func (w *Writer) process(req proto.WriteRequest) {
 		return
 	}
 
+	if w.notifier != nil {
+		w.emitNotification(req.Method, data, req.ActorID)
+	}
+
 	req.Result <- proto.NewWriteResult(data, nil)
+}
+
+func (w *Writer) SetNotifier(n proto.Notifier) {
+	w.notifier = n
+}
+
+func extractIdempotencyKey(params json.RawMessage) string {
+	var p struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	json.Unmarshal(params, &p)
+	return p.IdempotencyKey
+}
+
+func (w *Writer) emitNotification(method string, data json.RawMessage, actorID string) {
+	now := NowMS()
+	switch method {
+	case proto.MethodIssueCreate:
+		var issue proto.Issue
+		if json.Unmarshal(data, &issue) == nil {
+			params, _ := json.Marshal(proto.IssueEventParams{
+				IssueID:   issue.ID,
+				IssueKey:  issue.IssueKey,
+				Changed:   []string{"title", "state", "priority"},
+				ActorID:   actorID,
+				At:        issue.CreatedAt,
+			})
+			w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "issue.created", Params: params})
+		}
+	case proto.MethodIssueUpdate:
+		var issue proto.Issue
+		if json.Unmarshal(data, &issue) == nil {
+			params, _ := json.Marshal(proto.IssueEventParams{
+				IssueID:   issue.ID,
+				IssueKey:  issue.IssueKey,
+				Changed:   []string{"fields"},
+				ActorID:   actorID,
+				Version:   issue.Version,
+				At:        issue.UpdatedAt,
+			})
+			w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "issue.updated", Params: params})
+		}
+	case proto.MethodIssueUpdateState:
+		var result proto.IssueUpdateStateResult
+		if json.Unmarshal(data, &result) == nil {
+			params, _ := json.Marshal(proto.IssueEventParams{
+				IssueID: result.ID,
+				Changed: []string{"state"},
+				ActorID: actorID,
+				Version: result.Version,
+				At:      now,
+			})
+			w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "issue.state_changed", Params: params})
+		}
+	case proto.MethodIssueDelete:
+		params, _ := json.Marshal(proto.SystemEventParams{
+			EventType: "issue.deleted",
+			ActorID:   actorID,
+			At:        now,
+		})
+		w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "issue.deleted", Params: params})
+	case proto.MethodDependencyAdd:
+		params, _ := json.Marshal(proto.SystemEventParams{
+			EventType: "dependency.added",
+			ActorID:   actorID,
+			At:        now,
+		})
+		w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "dependency.added", Params: params})
+	case proto.MethodCommentAdd:
+		params, _ := json.Marshal(proto.SystemEventParams{
+			EventType: "comment.added",
+			ActorID:   actorID,
+			At:        now,
+		})
+		w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "comment.added", Params: params})
+	}
 }
 
 func toRPC(err error) *proto.RPCError {
@@ -73,66 +169,66 @@ func toRPC(err error) *proto.RPCError {
 	return proto.ErrInternal(err.Error())
 }
 
-func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	switch method {
 	case proto.MethodIssueCreate:
-		return w.execIssueCreate(tx, params)
+		return w.execIssueCreate(tx, params, actorID)
 	case proto.MethodIssueUpdate:
-		return w.execIssueUpdate(tx, params)
+		return w.execIssueUpdate(tx, params, actorID)
 	case proto.MethodIssueUpdateState:
-		return w.execIssueUpdateState(tx, params)
+		return w.execIssueUpdateState(tx, params, actorID)
 	case proto.MethodIssueDelete:
-		return w.execIssueDelete(tx, params)
+		return w.execIssueDelete(tx, params, actorID)
 	case proto.MethodIssueRestore:
-		return w.execIssueRestore(tx, params)
+		return w.execIssueRestore(tx, params, actorID)
 	case proto.MethodIssueReparent:
-		return w.execIssueReparent(tx, params)
+		return w.execIssueReparent(tx, params, actorID)
 	case proto.MethodIssueSetAssignee:
-		return w.execIssueSetAssignee(tx, params)
+		return w.execIssueSetAssignee(tx, params, actorID)
 	case proto.MethodIssueSetPriority:
-		return w.execIssueSetPriority(tx, params)
+		return w.execIssueSetPriority(tx, params, actorID)
 	case proto.MethodIssueSetDue:
-		return w.execIssueSetDue(tx, params)
+		return w.execIssueSetDue(tx, params, actorID)
 	case proto.MethodIssueChangeIteration:
-		return w.execIssueChangeIteration(tx, params)
+		return w.execIssueChangeIteration(tx, params, actorID)
 	case proto.MethodProjectCreate:
-		return w.execProjectCreate(tx, params)
+		return w.execProjectCreate(tx, params, actorID)
 	case proto.MethodProjectUpdate:
-		return w.execProjectUpdate(tx, params)
+		return w.execProjectUpdate(tx, params, actorID)
 	case proto.MethodProjectDelete:
-		return w.execProjectDelete(tx, params)
+		return w.execProjectDelete(tx, params, actorID)
 	case proto.MethodProjectRestore:
-		return w.execProjectRestore(tx, params)
+		return w.execProjectRestore(tx, params, actorID)
 	case proto.MethodIterationCreate:
-		return w.execIterationCreate(tx, params)
+		return w.execIterationCreate(tx, params, actorID)
 	case proto.MethodIterationUpdate:
-		return w.execIterationUpdate(tx, params)
+		return w.execIterationUpdate(tx, params, actorID)
 	case proto.MethodIterationDelete:
-		return w.execIterationDelete(tx, params)
+		return w.execIterationDelete(tx, params, actorID)
 	case proto.MethodLabelCreate:
-		return w.execLabelCreate(tx, params)
+		return w.execLabelCreate(tx, params, actorID)
 	case proto.MethodLabelUpdate:
-		return w.execLabelUpdate(tx, params)
+		return w.execLabelUpdate(tx, params, actorID)
 	case proto.MethodLabelDelete:
-		return w.execLabelDelete(tx, params)
+		return w.execLabelDelete(tx, params, actorID)
 	case proto.MethodLabelAssign:
-		return w.execLabelAssign(tx, params)
+		return w.execLabelAssign(tx, params, actorID)
 	case proto.MethodLabelUnassign:
-		return w.execLabelUnassign(tx, params)
+		return w.execLabelUnassign(tx, params, actorID)
 	case proto.MethodDependencyAdd:
-		return w.execDependencyAdd(tx, params)
+		return w.execDependencyAdd(tx, params, actorID)
 	case proto.MethodDependencyRemove:
-		return w.execDependencyRemove(tx, params)
+		return w.execDependencyRemove(tx, params, actorID)
 	case proto.MethodCommentAdd:
-		return w.execCommentAdd(tx, params)
+		return w.execCommentAdd(tx, params, actorID)
 	case proto.MethodCommentUpdate:
-		return w.execCommentUpdate(tx, params)
+		return w.execCommentUpdate(tx, params, actorID)
 	case proto.MethodCommentDelete:
-		return w.execCommentDelete(tx, params)
+		return w.execCommentDelete(tx, params, actorID)
 	case proto.MethodAgentAdd:
-		return w.execAgentCreate(tx, params)
+		return w.execAgentCreate(tx, params, actorID)
 	case proto.MethodAgentRevoke:
-		return w.execAgentRevoke(tx, params)
+		return w.execAgentRevoke(tx, params, actorID)
 	default:
 		return nil, proto.NewError(-32601, "Method not found", nil)
 	}
@@ -161,7 +257,7 @@ func (w *Writer) appendAudit(tx *sql.Tx, act *proto.Activity) *proto.RPCError {
 	return nil
 }
 
-func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.ProjectCreateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -199,7 +295,7 @@ func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "create_project",
 		CreatedAt: now,
@@ -210,7 +306,7 @@ func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage) (json.Raw
 	return reply(project)
 }
 
-func (w *Writer) execProjectUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execProjectUpdate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.ProjectUpdateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -239,7 +335,7 @@ func (w *Writer) execProjectUpdate(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "update_field",
 		CreatedAt: now,
@@ -250,19 +346,19 @@ func (w *Writer) execProjectUpdate(tx *sql.Tx, params json.RawMessage) (json.Raw
 	return reply(project)
 }
 
-func (w *Writer) execProjectDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execProjectDelete(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.ProjectDeleteParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if err := w.store.SoftDeleteProject(tx, p.ProjectID, "__system__"); err != nil {
+	if err := w.store.SoftDeleteProject(tx, p.ProjectID, actorID); err != nil {
 		return nil, toRPC(err)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "delete_project",
 		CreatedAt: now,
@@ -273,7 +369,7 @@ func (w *Writer) execProjectDelete(tx *sql.Tx, params json.RawMessage) (json.Raw
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execProjectRestore(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execProjectRestore(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.ProjectRestoreParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -289,7 +385,7 @@ func (w *Writer) execProjectRestore(tx *sql.Tx, params json.RawMessage) (json.Ra
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "restore_project",
 		CreatedAt: now,
@@ -300,7 +396,7 @@ func (w *Writer) execProjectRestore(tx *sql.Tx, params json.RawMessage) (json.Ra
 	return reply(project)
 }
 
-func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueCreateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -386,7 +482,7 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   &id,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "create",
 		CreatedAt: now,
@@ -397,7 +493,7 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(issue)
 }
 
-func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueUpdateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -454,7 +550,7 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "update_field",
 		FieldChanged: "fields",
@@ -466,7 +562,7 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(issue)
 }
 
-func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueUpdateStateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -501,7 +597,6 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage) (json.
 	}
 
 	now := NowMS()
-	actorID := "__system__"
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
@@ -542,7 +637,7 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage) (json.
 	})
 }
 
-func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueDeleteParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -566,7 +661,7 @@ func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage) (json.RawMe
 			break
 		}
 	}
-	if err := w.store.SoftDeleteIssue(tx, p.IssueID, "__system__"); err != nil {
+	if err := w.store.SoftDeleteIssue(tx, p.IssueID, actorID); err != nil {
 		return nil, toRPC(err)
 	}
 
@@ -574,7 +669,7 @@ func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   &p.IssueID,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "delete_issue",
 		CreatedAt: now,
@@ -585,7 +680,7 @@ func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueRestoreParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -601,7 +696,7 @@ func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage) (json.RawM
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   &p.IssueID,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "restore_issue",
 		CreatedAt: now,
@@ -612,7 +707,7 @@ func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage) (json.RawM
 	return reply(issue)
 }
 
-func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueReparentParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -644,7 +739,7 @@ func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   &p.IssueID,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "reparent",
 		CreatedAt: now,
@@ -655,7 +750,7 @@ func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage) (json.Raw
 	return reply(issue)
 }
 
-func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueSetAssigneeParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -672,7 +767,7 @@ func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage) (json.
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "assign",
 		FieldChanged: "assignee_id",
@@ -684,7 +779,7 @@ func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage) (json.
 	return reply(issue)
 }
 
-func (w *Writer) execIssueSetPriority(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueSetPriority(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueSetPriorityParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -701,7 +796,7 @@ func (w *Writer) execIssueSetPriority(tx *sql.Tx, params json.RawMessage) (json.
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "set_priority",
 		FieldChanged: "priority",
@@ -713,7 +808,7 @@ func (w *Writer) execIssueSetPriority(tx *sql.Tx, params json.RawMessage) (json.
 	return reply(issue)
 }
 
-func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueSetDueParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -730,7 +825,7 @@ func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "set_due",
 		FieldChanged: "due_date",
@@ -742,7 +837,7 @@ func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(issue)
 }
 
-func (w *Writer) execIssueChangeIteration(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIssueChangeIteration(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueChangeIterationParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -772,7 +867,7 @@ func (w *Writer) execIssueChangeIteration(tx *sql.Tx, params json.RawMessage) (j
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "change_iteration",
 		FieldChanged: "iteration_id",
@@ -784,7 +879,7 @@ func (w *Writer) execIssueChangeIteration(tx *sql.Tx, params json.RawMessage) (j
 	return reply(issue)
 }
 
-func (w *Writer) execIterationCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIterationCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IterationCreateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -813,7 +908,7 @@ func (w *Writer) execIterationCreate(tx *sql.Tx, params json.RawMessage) (json.R
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "create_iteration",
 		CreatedAt: now,
@@ -824,7 +919,7 @@ func (w *Writer) execIterationCreate(tx *sql.Tx, params json.RawMessage) (json.R
 	return reply(it)
 }
 
-func (w *Writer) execIterationUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIterationUpdate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IterationUpdateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -849,7 +944,7 @@ func (w *Writer) execIterationUpdate(tx *sql.Tx, params json.RawMessage) (json.R
 	return reply(it)
 }
 
-func (w *Writer) execIterationDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execIterationDelete(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IterationDeleteParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -864,7 +959,7 @@ func (w *Writer) execIterationDelete(tx *sql.Tx, params json.RawMessage) (json.R
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "delete_iteration",
 		CreatedAt: now,
@@ -875,7 +970,7 @@ func (w *Writer) execIterationDelete(tx *sql.Tx, params json.RawMessage) (json.R
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execLabelCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execLabelCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.LabelCreateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -903,7 +998,7 @@ func (w *Writer) execLabelCreate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "create_label",
 		CreatedAt: now,
@@ -914,7 +1009,7 @@ func (w *Writer) execLabelCreate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(label)
 }
 
-func (w *Writer) execLabelUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execLabelUpdate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.LabelUpdateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -936,7 +1031,7 @@ func (w *Writer) execLabelUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(label)
 }
 
-func (w *Writer) execLabelDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execLabelDelete(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.LabelDeleteParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -948,7 +1043,7 @@ func (w *Writer) execLabelDelete(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "delete_label",
 		CreatedAt: now,
@@ -959,7 +1054,7 @@ func (w *Writer) execLabelDelete(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.LabelAssignParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -973,7 +1068,7 @@ func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "add_label",
 		FieldChanged: "labels",
@@ -985,7 +1080,7 @@ func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.LabelUnassignParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -999,7 +1094,7 @@ func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "remove_label",
 		FieldChanged: "labels",
@@ -1011,7 +1106,7 @@ func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage) (json.Raw
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.DependencyAddParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -1034,7 +1129,7 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   &p.BlockedIssueID,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "add_dependency",
 		CreatedAt: now,
@@ -1048,7 +1143,7 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage) (json.Raw
 	})
 }
 
-func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.DependencyRemoveParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -1060,7 +1155,7 @@ func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage) (json.
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   &p.BlockedIssueID,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "remove_dependency",
 		CreatedAt: now,
@@ -1071,7 +1166,7 @@ func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage) (json.
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.CommentAddParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -1105,7 +1200,7 @@ func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage) (json.RawMes
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &p.IssueID,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "add_comment",
 		FieldChanged: id,
@@ -1117,7 +1212,7 @@ func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage) (json.RawMes
 	return reply(comment)
 }
 
-func (w *Writer) execCommentUpdate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execCommentUpdate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.CommentUpdateParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -1134,7 +1229,7 @@ func (w *Writer) execCommentUpdate(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &ci,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "update_comment",
 		FieldChanged: p.CommentID,
@@ -1146,7 +1241,7 @@ func (w *Writer) execCommentUpdate(tx *sql.Tx, params json.RawMessage) (json.Raw
 	return reply(comment)
 }
 
-func (w *Writer) execCommentDelete(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execCommentDelete(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.CommentDeleteParams](params)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -1163,7 +1258,7 @@ func (w *Writer) execCommentDelete(tx *sql.Tx, params json.RawMessage) (json.Raw
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
 		IssueID:      &ci,
-		ActorID:      "__system__",
+		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "delete_comment",
 		FieldChanged: p.CommentID,
@@ -1180,7 +1275,7 @@ type agentCreatePayload struct {
 	TokenHash string       `json:"token_hash"`
 }
 
-func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	var p agentCreatePayload
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, proto.ErrValidation("params", "invalid JSON")
@@ -1195,7 +1290,7 @@ func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "agent_token_issued",
 		CreatedAt: now,
@@ -1206,7 +1301,7 @@ func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	return reply(map[string]bool{"success": true})
 }
 
-func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage) (json.RawMessage, *proto.RPCError) {
+func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	var p proto.AgentRevokeParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, proto.ErrValidation("params", "invalid JSON")
@@ -1218,7 +1313,7 @@ func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage) (json.RawMe
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
-		ActorID:   "__system__",
+		ActorID:   actorID,
 		Scope:     "system",
 		EventType: "agent_revoked",
 		CreatedAt: now,
