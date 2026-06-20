@@ -1,0 +1,194 @@
+# MCP (Model Context Protocol)
+
+> Decisions: D-17 (MCP surface), D-18 (errors & result shape), D-26 (versioning).
+
+## 1. Server process & transport (D-17)
+
+`beart-mcp` is a small **Go** binary using **stdio** transport:
+- The MCP host (Claude Desktop, Kilo, Cline, etc.) spawns it as a subprocess per session.
+- It reads from env:
+  - `BEART_AGENT_TOKEN` — the agent's `bt_<base64url>` token (minted via
+    `beart agent add`).
+  - `BEART_SOCKET_PATH` — the UDS path (default
+    `$XDG_RUNTIME_DIR/local-tracker/core.sock`).
+- It dials the UDS, calls `session.hello` with the token + `protocol_version`, and pins
+  the negotiated version. Every MCP tool call is authenticated + attributed to the
+  agent's `actor_id` in the audit trail.
+- **Go** is chosen so it shares `internal/proto` + `internal/client` + tests with the
+  daemon (one language, one test suite).
+- Targets the **current stable MCP spec** at release time; the negotiated protocol
+  version is pinned in server capabilities.
+
+### Host config example (Claude Desktop style)
+
+```json
+{
+  "mcpServers": {
+    "beart": {
+      "command": "/usr/local/bin/beart-mcp",
+      "env": {
+        "BEART_AGENT_TOKEN": "bt_xxxxxxxxxxxxxxxxxxxxx",
+        "BEART_SOCKET_PATH": "/run/user/1000/local-tracker/core.sock"
+      }
+    }
+  }
+}
+```
+
+## 2. Exposed primitives (v1)
+
+- **Tools** (primary, fine-grained, ~20 — Section 3).
+- **Resources & resource templates** (read-only context — Section 4).
+- **Prompts** (triage/plan-iteration templates) — **roadmap**, not v1.
+
+Fine-grained tools over coarse mega-tools: agents compose; unambiguous JSON schemas
+reduce hallucinated params.
+
+## 3. Tools (v1, ~20)
+
+Each tool has a clear JSON schema. All write tools accept optional `expected_version`
+(optimistic) + `idempotency_key` (D-28). All list tools return one page + `nextCursor`
+(MCP `ListPaginatedResult`, 1:1 with daemon pagination — D-12).
+
+| Tool | Purpose |
+|------|---------|
+| `create_project` | Create a project (name, identifier[2-5], description) |
+| `list_projects` | List projects (paginated, filter deleted) |
+| `get_project` | Get a project by id or identifier |
+| `create_issue` | Create an issue (project, title, description, state?, parent_id?, iteration_id?, priority?, assignee_id?, due_date?, labels?) |
+| `update_issue` | Update issue fields (expected_version?, idempotency_key?) |
+| `update_issue_state` | Transition state (blocker-checked) |
+| `get_issue` | Get issue fields + **refs/counts** (not full nested expansion) |
+| `get_issue_tree` | Full nested expansion paginated by depth+breadth |
+| `list_issues` | Paginated list w/ rich filters (D-12) |
+| `search_issues` | FTS5 `MATCH` query; paginated; snippet + rank |
+| `add_dependency` | X blocks Y (cycle-checked, depth-capped) |
+| `remove_dependency` | Remove a dependency edge |
+| `list_dependencies` | List blocking/blocked-by for an issue |
+| `add_comment` | Add a markdown comment |
+| `update_comment` | Update a comment (expected_version?) |
+| `list_comments` | Paginated comments for an issue |
+| `manage_labels` | Add/remove labels on an issue (or create label) |
+| `list_iterations` | List iterations for a project |
+| `create_iteration` | Create an iteration (name, start, end) |
+| `list_activities` | Paginated audit history (by issue or global) |
+
+> Capability enforcement: the **daemon** is the source of truth (per token). The MCP
+> server exposes all standard tools and maps a denied call to an MCP error
+> (`E_CAPABILITY_DENIED`). Roadmap: capability-aware tool listing (hide disallowed
+> tools) for nicer agent UX.
+
+### `get_issue` result shape (D-18)
+
+Returns issue fields + **refs/counts**, **not** full nested expansion:
+
+```json
+{
+  "issue": {
+    "id": "...", "issue_key": "ENG-104", "project_id": "...", "project_key": "ENG",
+    "title": "...", "description": "...", "state": "in_progress", "priority": "high",
+    "assignee": { "id": "...", "name": "devbot" },
+    "labels": [{ "id": "...", "name": "bug", "color": "#ff5733" }],
+    "due_date": "2026-07-01", "iteration_id": "...",
+    "parent_id": "...", "version": 4,
+    "created_at": "...", "updated_at": "..."
+  },
+  "refs": {
+    "parent": { "id": "...", "issue_key": "ENG-100", "title": "..." },
+    "children_count": 3,
+    "children_first_page": [ { "id": "...", "issue_key": "ENG-105", "title": "...", "state": "todo" } ],
+    "children_next_cursor": "...",
+    "blocking": [ { "id": "...", "issue_key": "ENG-103", "state": "done" } ],
+    "blocked_by": [ { "id": "...", "issue_key": "ENG-107", "state": "in_progress" } ],
+    "is_blocked": true
+  }
+}
+```
+
+Use `get_issue_tree` when the full nested subtree is needed (paginated by depth+breadth).
+
+## 4. Resources & resource templates (v1)
+
+Read-only context, returned as MCP resources:
+
+| URI template | Returns |
+|--------------|---------|
+| `beart://issue/{issue_key}` | Full issue + refs (same as `get_issue`) |
+| `beart://project/{project_id_or_identifier}` | Project + counts (issues by state) |
+| `beart://iteration/{iteration_id}` | Iteration + derived status + issue counts |
+| `beart://issue/{issue_key}/log` | Paginated activity history for an issue |
+| `beart://issue/{issue_key}/comments` | Paginated comments |
+
+Resources are read-only (GET semantics); mutations go through tools.
+
+## 5. Error mapping (D-18)
+
+### Business errors → MCP tool result with `isError=true` + structured content
+
+These are **recoverable** — agents should branch on them and retry/fix:
+
+```json
+{
+  "content": [
+    { "type": "text", "text": "Issue ENG-104 cannot start: blockers not done (ENG-103)." },
+    { "type": "application/json", "json": {
+        "code": -32005, "name": "E_BLOCKER_PENDING",
+        "message": "Cannot enter in_progress: blockers not done",
+        "data": { "blocking_issue_ids": ["..."], "blocking_keys": ["ENG-103"] }
+    } }
+  ],
+  "isError": true
+}
+```
+
+Business errors mapped this way:
+`E_VALIDATION`, `E_NOT_FOUND`, `E_CAPABILITY_DENIED`, `E_CYCLE_DETECTED`,
+`E_BLOCKER_PENDING`, `E_STATE_TRANSITION_INVALID`, `E_CONFLICT`, `E_DEPENDENCY_DEPTH`,
+`E_AUDIT_TAMPER`.
+
+### Transport/protocol/internal errors → MCP JSON-RPC error response
+
+`E_INTERNAL`, parse errors, framing errors, unsupported protocol version → standard MCP
+JSON-RPC error (fatal-ish; the agent cannot recover by retrying the same call).
+
+### Why split
+
+Agents can programmatically branch: "if `E_BLOCKER_PENDING`, resolve the listed
+blockers then retry" vs "if `E_INTERNAL`, stop + surface to the user".
+
+## 6. Result shape & sizing (D-18)
+
+- **No unbounded responses.** All `list_*`/`search`/`get_issue_tree` return one page +
+  `nextCursor`.
+- **Structured JSON is primary content** (agents parse reliably) + a short
+  human-readable text summary, using MCP content blocks. Never text-only prose that
+  agents must scrape.
+- Large fields (e.g. full description) are included in `get_issue` but **not** in
+  `list_issues` (list returns a truncated title/snippet + a fetch hint).
+
+## 7. Capability model (see also `security.md`)
+
+- Capabilities are a JSON **method-prefix allow-list** + a **destructive deny-set**,
+  stored per actor in `actors.capabilities`.
+- Default agent capabilities (minted by `beart agent add`): allow
+  `issue.*, dependency.*, comment.*, label.*, search.*, iteration.*, project.get,
+  project.list, audit.list_activities`; deny `project.delete, project.restore,
+  issue.delete, issue.restore, issue.reparent, agent.*, daemon.*, audit.verify,
+  chain.*`.
+- The `user` actor has `["*"]` (unrestricted).
+- Enforcement is in the daemon (source of truth); the MCP server is a pass-through that
+  maps denials to `E_CAPABILITY_DENIED`.
+
+## 8. Versioning (D-26)
+
+- One product semver across daemon+MCP+CLI+TUI; the MCP server reports its version in
+  server capabilities.
+- Protocol version negotiated in `session.hello` (D-26); the MCP server forwards it.
+
+## 9. Testing
+
+- MCP server tests assert tool schemas (inputSchema matches `internal/proto`), error
+  mapping (business → isError structured; fatal → JSON-RPC error), pagination cursor
+  pass-through, and capability denial mapping.
+- Integration: spawn daemon in temp dir + run `beart-mcp` over a fake stdio loop,
+  exercise each tool end-to-end.
