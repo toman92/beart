@@ -68,6 +68,7 @@ chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
 
 # systemd unit
 mkdir -p ~/.config/systemd/user
+mkdir -p ~/.config/systemd/user
 cp deploy/systemd/beart-daemon.service deploy/systemd/beart-daemon.socket ~/.config/systemd/user/
 
 # Initialize + start

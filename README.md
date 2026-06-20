@@ -58,6 +58,7 @@ cargo build --release
 mkdir -p ~/.local/bin
 cp bin/* ~/.local/bin/
 cp target/release/beart ~/.local/bin/
+mkdir -p ~/.config/systemd/user
 cp deploy/systemd/beart-daemon.* ~/.config/systemd/user/
 
 # Initialize (creates config, database, user token, audit chain)
