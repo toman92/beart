@@ -1,0 +1,77 @@
+# Roadmap & Open Risks
+
+> Post-v1 scope and risks to watch. Items here are **explicitly out of v1** unless
+> re-scoped.
+
+## 1. Roadmap (post-v1)
+
+### Audit & security
+- **Ed25519 signed audit chain** — exportable, third-party-verifiable audit logs;
+  private key in keyring/config, public key exportable. Replaces/augments HMAC for
+  stronger guarantees.
+- **Out-of-DB anchor** — libsecret/HSM/remote notary to defeat full-filesystem-compromise
+  tampering (the documented HMAC limitation).
+- **Per-agent token revocation UI** + **capability-aware MCP tool listing** (hide
+  disallowed tools for nicer agent UX).
+- **Stronger per-agent real auth** (beyond self-declared identity).
+
+### Issues & data model
+- **Estimates/points**, **start_date**, **custom statuses/workflows** (replace the fixed
+  5-state enum with per-project configurable state machines).
+- **Multi-assignee** (junction table instead of single `assignee_id`).
+- **Attachments** stored by content hash (no path-traversal surface); served via a
+  method, never filesystem paths.
+- **Subscribers / notifications** (in-app + desktop notifications).
+- **Time tracking**.
+- **Multiple iterations per issue** (junction).
+- **Comments FTS** (a second `comments_fts` table) + **comment edit-history** +
+  **threading**.
+- **Project-level query DSL** (advanced filtering beyond the v1 filter params).
+- **Webhooks** (emit events to external services on mutation).
+- **`project_sequences` counter table** for O(1) sequence allocation at very high
+  volume (only if a project exceeds ~hundreds of thousands of issues).
+
+### UI
+- **Rust + GTK4 GUI** — GNOME-50-native boards/timelines, reusing the shared
+  `tui/client` UDS crate so both UIs hit the daemon identically. Board/timeline views,
+  drag-and-drop state transitions, rich markdown editor.
+- **Desktop notifications** (issue assigned to you, blocker resolved, agent updated an
+  issue you're watching).
+
+### Platform
+- **macOS port** — launchd socket activation + UDS + `~/Library` dirs + macOS keychain.
+- **Windows port** — named pipes instead of UDS + `%APPDATA%` dirs + client-spawn
+  fallback (no systemd) + DPAPI for secrets.
+
+### Distribution & ops
+- **Distro packaging** — Arch AUR, Fedora COPR, Debian/PPA.
+- **Offsite backup sync** — restic/rclone to cloud/S3.
+- **Prometheus metrics** endpoint (beyond journald + `daemon.status`).
+- **Generated protocol bindings** — from a schema (e.g. JSON Schema / protobuf) to Go +
+  Rust, replacing the hand-maintained `tui/proto` mirror.
+- **Physical purge of tombstones** — admin op to hard-delete soft-deleted rows
+  post-backup, with careful chain re-linking + re-verify (see `audit-and-deletion.md §8`).
+
+## 2. Open risks to watch
+
+| Risk | Impact | Mitigation / validation |
+|------|--------|-------------------------|
+| SQLite single-writer ceiling under extreme agent concurrency | Write throughput saturates; p99 mutations blow past 50ms under very high agent write load | Nightly load test (D-27); if hit, roadmap `project_sequences` counter + batched writes or a writer queue depth limit with backpressure |
+| FTS5 trigger write overhead | Every issue insert/update runs 3 triggers → mutation cost rises with FTS size | Benchmark `p99 mutation` on the 10k fixture; if exceeded, consider periodic (non-trigger) FTS rebuild or external-content with manual sync |
+| Audit threat model honesty | Users may over-trust the "cryptographic" label | **Document** the FS-compromise limitation prominently; roadmap Ed25519 + out-of-DB anchor |
+| systemd dependency | Users on non-systemd Linux (rare) can't use socket activation | Thin platform interface (D-21); roadmap client-spawn fallback |
+| Rust ↔ Go proto drift | TUI breaks silently when `internal/proto` changes | Round-trip integration tests in CI (D-27); generated bindings roadmap |
+| Reproducible-build drift across Go versions | Release artifacts differ by Go version | Pin Go toolchain in CI (D-22, D-26); reproducible-build verification step |
+| `modernc.org/sqlite` FTS5 build flags | FTS5 may not be enabled in the vendored build → `issues_fts` creation fails at runtime | **Verify at init/CI** that `CREATE VIRTUAL TABLE ... USING fts5` works against the linked driver; add a CI assertion; if missing, build with the FTS5-enabled tag |
+| Audit chain startup-verify latency | Full `audit.verify` at startup could exceed the <200ms cold-start budget on large chains | Measure; if exceeded, verify only a configurable tail window at startup + full verify on the daily cron (D-22) |
+| Notification backpressure under bursty agent writes | Slow subscribers drop events + must re-fetch | Documented drop-oldest + `subscription.lag` (D-11); nightly load test exercises this |
+| Soft-delete growth | Soft-deleted rows accumulate, slowing filtered queries | `idx_issues_deleted` + filter `deleted_at IS NULL`; physical purge roadmap for long-running installs |
+
+## 3. Non-goals (explicitly not in v1 or near-roadmap)
+
+- Multi-user / team collaboration (single-user local tool).
+- Cloud sync / hosted backend (local-first by design).
+- Real-time collaborative editing.
+- Mobile clients.
+- Rich-text (ProseMirror-style) editor (markdown only in v1).
+- OAuth / SSO (single local user).

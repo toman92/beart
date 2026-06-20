@@ -1,0 +1,202 @@
+# Operations
+
+> Decisions: D-08 (migrations), D-22 (hardening/secret redaction), D-23 (backups),
+> D-24 (logging/observability), D-25 (config/CLI/first-run), D-26 (versioning/distro).
+
+## 1. Config schema (D-25)
+
+`~/.config/local-tracker/config.toml` (0600). Documented + **validated on load,
+fail-fast** on any invalid field. Built-in defaults; this file overrides. CLI flags
+override config per-invocation for management commands.
+
+```toml
+[daemon]
+socket_path = ""          # default: $XDG_RUNTIME_DIR/local-tracker/core.sock
+data_dir = ""              # default: $XDG_DATA_HOME/local-tracker
+idle_timeout = "5m"
+max_connections = 64
+request_timeout = "30s"
+
+[limits]
+frame_max = "4MiB"
+body_max = "64KiB"
+title_max = 512            # chars
+max_nesting_depth = 10
+
+[rate_limit]
+enabled = false
+per_actor_writes_per_min = 0   # 0 = unset; set when enabled
+
+[backup]
+enabled = true
+schedule = "0 3 * * 0"      # weekly Sunday 03:00 (cron)
+keep = 8
+
+[logging]
+level = "info"             # debug | info | warn | error
+format = "json"             # json | logfmt
+
+[policy]
+default_auto_complete_parent = "review"   # review | done | off
+default_auto_reopen_parent = true
+forbid_done_to_backlog = true
+
+[security]
+hmac_key_file = ""         # default: in config (0600) or keyring
+fail_closed_on_tamper = false
+audit_verify_schedule = "0 4 * * *"        # daily 04:00 cron full verify
+```
+
+Validation rules (enforced at load):
+- enums match allowed sets; durations parse (`5m`, `30s`, `4MiB` etc.);
+- numeric ranges (max_connections 1..1024, keep 1..1000, max_nesting_depth 1..100);
+- cron expressions parse.
+On any invalid field: abort startup with a clear error naming the field + reason.
+
+## 2. CLI (`beart`) (D-25)
+
+```
+beart init [--systemd]            # first-run bootstrap (token+key+install_id+db+migration+unit)
+beart daemon                      # run daemon in foreground (non-systemd)
+beart status                      # daemon health/status (also: JSON-RPC daemon.status)
+beart backup                      # manual online backup trigger
+beart restore <snapshot>          # stop daemon, replace data.db, restart
+beart agent add <name> [--caps <json>|-]   # mint agent token (printed ONCE)
+beart agent list                  # list actors (redacted tokens)
+beart agent revoke <id>           # disable an agent
+beart audit verify                 # verify the HMAC chain (exit 0/1/2)
+beart migrate                     # run pending migrations (also auto at startup)
+beart config show                 # print effective config (secrets redacted)
+beart config validate             # validate config.toml, exit 1 on error
+beart upgrade check               # check GitHub for newer release (off-by-default opt-in)
+
+# thin CRUD subcommands (use user token; for scripting)
+beart issue create|list|get|update|state|delete|restore ...
+beart project create|list|get|update|delete|restore ...
+beart label create|list|assign|unassign ...
+beart iteration create|list|delete ...
+beart search "<query>"
+beart activity list [--issue <key>]
+```
+
+- Management commands read the user token from config; CRUD subcommands use it for
+  `session.hello`.
+- `beart config show` redacts secrets (`bt_****`).
+- Exit codes: 0 success; 1 generic error; 2 usage error; for `audit verify`: 0 clean,
+  1 broken, 2 error.
+
+## 3. First-run (`beart init`) (D-25)
+
+A single command bootstraps everything:
+
+1. Resolve + create XDG dirs (`~/.config/local-tracker`, `~/.local/share/local-tracker`)
+   with 0700; set `umask 0077`.
+2. Generate `install_id` (UUID v7) + HMAC `key` (32 bytes) + user token (`bt_<base64url>`).
+3. Write `config.toml` (0600) with the HMAC key + user token + defaults.
+4. Create `data.db` (0600), apply pragmas (D-05), run migration 001, seed the `actors`
+   user row (token_hash = SHA-256(user token), capabilities `["*"]`), write chain
+   genesis + `chain_meta`.
+5. Optionally (`--systemd`) install `deploy/systemd/beart-daemon.service` to
+   `~/.config/systemd/user/` + `systemctl --user daemon-reload`.
+6. Print next steps: `systemctl --user enable --now beart-daemon` and the agent-minting
+   command.
+
+Idempotent: if already initialized, `init` reports so and refuses to overwrite secrets
+unless `--force` (with a confirmation).
+
+## 4. Backups & durability (D-23)
+
+- **Online backup** via the SQLite Online Backup API: on startup (cheap, consistent) +
+  on the configured cron schedule (default weekly Sunday 03:00) + on `beart backup`.
+- **Retention**: keep last `keep` (default 8); older pruned; backups 0600 in
+  `~/.local/share/local-tracker/backups/data-<ISO8601>.db`.
+- **Integrity**: each backup verified immediately — `PRAGMA integrity_check` +
+  `audit.verify` — before considered good; corrupt backups logged + skipped (not
+  counted toward retention).
+- **Restore**: `beart restore <snapshot>` — stops the daemon (via systemd or by being
+  the only writer), replaces `data.db` (renames old to `.bak`), restarts; warns if the
+  target DB is newer than the snapshot (prompts for `--force`).
+- Config: `backup.enabled`, `backup.schedule`, `backup.keep`.
+- Roadmap: offsite sync (restic/rclone) — not v1.
+
+## 5. Logging & observability (D-24)
+
+- **Sink**: daemon → **journald** (systemd user unit → rotation + `journalctl` querying
+  for free); CLI → stderr.
+- **Format**: structured (Go `slog`, JSON or logfmt per config); queryable fields
+  (`actor_id`, `method`, `duration`, `error_code`).
+- **Levels**: from config (default info).
+- **Content logged**: startup/shutdown; migration version+result; auth attempts
+  (success/fail **without** the token, with `actor_id`); capability denials; rate-limit
+  hits; errors; chain integrity (startup + periodic); backup results; slow-query
+  warnings (> configurable ms).
+- **Redact**: never log tokens, the HMAC key, or full bodies (truncate to ~64 chars).
+- **Health/status**: `daemon.status` JSON-RPC method + `beart status` CLI returning
+  `{ version, uptime, conn_count, db_size_bytes, last_backup: {at, ok},
+  schema_version, chain_status: "ok"|"broken", protocol_version_range }`.
+- **Metrics** (Prometheus) — roadmap, not v1.
+- The HMAC audit chain is the **authoritative** activity log; journald is
+  operational/health — two distinct logs.
+
+## 6. Versioning, distribution & updates (D-26)
+
+### Product versioning
+
+A **single semver** for the coupled daemon+MCP+CLI+TUI (shared protocol contract, one
+release tag, e.g. 0.1.0 → 1.0.0). Daemon reports it in `daemon.status` + MCP server
+capabilities.
+
+### Protocol versioning
+
+A `protocol_version` integer **negotiated** in `session.hello`. Daemon supports a
+contiguous range `[min, max]`; rejects mismatches with `E_PROTOCOL_VERSION` +
+`{supported:[min,max]}` and closes the connection. Bump on breaking JSON-RPC changes;
+keep method additions **additive** (new optional fields) so older clients keep working.
+
+### Distribution
+
+- **Static binary** releases on GitHub (modernc = pure Go → trivial static builds),
+  Linux amd64 + arm64, with:
+  - SHA-256 checksums (`checksums.txt`)
+  - cosign signatures
+  - SLSA provenance
+- A small install script places the binaries + systemd unit + (optionally) runs
+  `beart init`.
+- **Distro packaging** (Arch AUR, Fedora COPR, Debian) — roadmap.
+- **Flatpak avoided** (awkward for a UDS user daemon needing socket/filesystem access).
+
+### Updates
+
+- Manual: replace binary + `systemctl --user restart beart-daemon`.
+- Migrations auto-run forward-only on restart (D-08) and **compose across any version
+  jump** (all pending migrations run in order) — so v0.1 → v0.5 just works.
+- Downgrade unsupported (restore from backup).
+- Optional `beart upgrade check` checks GitHub releases; **off by default** (no
+  telemetry, no automatic network calls in v1).
+
+## 7. systemd unit (D-22)
+
+`deploy/systemd/beart-daemon.service` — socket-activated user unit with the sandboxing
+directives in `security.md §10`. `ListenStream=` provides the UDS fd; the daemon binds +
+accepts on activation. `Type=notify` so systemd knows when it's ready; auto-restart on
+crash (`Restart=on-failure`).
+
+## 8. Migrations (D-08)
+
+- See `schema.md` for the application mechanics. Migrations are forward-only, run in one
+  transaction each at startup before the listener accepts connections, tracked via
+  `PRAGMA user_version` + the `schema_migrations` table.
+- On failure: abort startup, log clearly, instruct to restore from backup.
+- `beart migrate` runs them manually (same path as startup).
+
+## 9. Operational runbooks (v1 essentials)
+
+- **Daemon won't start**: check `journalctl --user -u beart-daemon`; most likely a
+  failed migration (restore from backup) or invalid config (`beart config validate`).
+- **Audit tamper detected**: daemon is read-only; run `beart audit verify` to find the
+  first broken link; if legitimate corruption, restore from the last good backup
+  (integrity-verified) + re-apply any missing state from journald/notes.
+- **Agent gone rogue**: `beart agent revoke <id>` immediately; review its actions via
+  `beart activity list --actor <id>` (filter by actor_id) + the audit chain.
+- **Restore**: `beart restore <backup>`; if newer data exists, `--force` after
+  confirming the backup is what you want.
