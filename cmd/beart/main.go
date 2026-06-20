@@ -1,0 +1,1756 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/tomanator/beart/internal/client"
+	"github.com/tomanator/beart/internal/core"
+	"github.com/tomanator/beart/internal/proto"
+	_ "modernc.org/sqlite"
+)
+
+const version = "0.1.0"
+
+func main() {
+	jsonOut, args := extractFlags(os.Args[1:])
+	if len(args) == 0 {
+		printUsage()
+		os.Exit(2)
+	}
+
+	switch args[0] {
+	case "init":
+		handleInit(args[1:], jsonOut)
+	case "daemon":
+		handleDaemon(args[1:], jsonOut)
+	case "status":
+		handleStatus(args[1:], jsonOut)
+	case "backup":
+		handleBackup(args[1:], jsonOut)
+	case "restore":
+		handleRestore(args[1:], jsonOut)
+	case "agent":
+		handleAgent(args[1:], jsonOut)
+	case "audit":
+		handleAudit(args[1:], jsonOut)
+	case "migrate":
+		handleMigrate(args[1:], jsonOut)
+	case "config":
+		handleConfig(args[1:], jsonOut)
+	case "issue":
+		handleIssue(args[1:], jsonOut)
+	case "project":
+		handleProject(args[1:], jsonOut)
+	case "label":
+		handleLabel(args[1:], jsonOut)
+	case "iteration":
+		handleIteration(args[1:], jsonOut)
+	case "search":
+		handleSearch(args[1:], jsonOut)
+	case "activity":
+		handleActivity(args[1:], jsonOut)
+	case "--help", "-h":
+		printUsage()
+	case "--version", "-v":
+		fmt.Println("beart version", version)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n", args[0])
+		printUsage()
+		os.Exit(2)
+	}
+}
+
+func extractFlags(allArgs []string) (jsonOut bool, args []string) {
+	for _, a := range allArgs {
+		if a == "--json" {
+			jsonOut = true
+		} else {
+			args = append(args, a)
+		}
+	}
+	return
+}
+
+func printUsage() {
+	fmt.Println(`Usage: beart [--json] <command> [args...]
+
+Management:
+  init [--systemd] [--force]    First-run bootstrap
+  daemon                        Run daemon in foreground (delegates to beartd)
+  status                        Daemon health/status
+  backup                        Manual online backup trigger
+  restore <snapshot>            Restore from snapshot (warn, copy, restart)
+  migrate                       Run pending migrations
+
+Agent management:
+  agent add <name> [--caps json]    Mint agent token (printed once)
+  agent list                         List actors (redacted tokens)
+  agent revoke <id>                  Disable an agent
+
+Audit:
+  audit verify                       Verify HMAC chain (exit 0/1/2)
+
+Config:
+  config show                        Print effective config (secrets redacted)
+  config validate                    Validate config.toml
+
+Issue CRUD:
+  issue create --project <id> --title "..." [flags]
+  issue list [--project <id>] [--state <s>] [flags]
+  issue get <id-or-key>
+  issue update <id> [--title ...] [flags]
+  issue state <id> <new-state>
+  issue delete <id>
+
+Project CRUD:
+  project create --name "..." --identifier XX
+  project list
+  project get <id-or-identifier>
+
+Label CRUD:
+  label create --project <id> --name "..." [--color #hex]
+  label list [--project <id>]
+
+Iteration CRUD:
+  iteration create --project <id> --name "..." --start YYYY-MM-DD --end YYYY-MM-DD
+  iteration list [--project <id>]
+
+Search:
+  search "<query>"
+
+Activity:
+  activity list [--issue <id-or-key>]`)
+}
+
+type Config struct {
+	Daemon   daemonConfig   `toml:"daemon"`
+	Security securityConfig `toml:"security"`
+}
+
+type daemonConfig struct {
+	SocketPath string `toml:"socket_path"`
+	DataDir    string `toml:"data_dir"`
+}
+
+type securityConfig struct {
+	Token     string `toml:"token"`
+	HMACKey   string `toml:"hmac_key"`
+	InstallID string `toml:"install_id"`
+}
+
+func defaultDataDir() string {
+	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
+		return filepath.Join(d, "local-tracker")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "local-tracker")
+}
+
+func defaultConfigDir() string {
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "local-tracker")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "local-tracker")
+}
+
+func defaultSocketPath() string {
+	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+		return filepath.Join(d, "local-tracker", "core.sock")
+	}
+	return fmt.Sprintf("/run/user/%d/local-tracker/core.sock", os.Getuid())
+}
+
+func configFilePath() string {
+	return filepath.Join(defaultConfigDir(), "config.toml")
+}
+
+func dataDBPath(dataDir string) string {
+	return filepath.Join(dataDir, "data.db")
+}
+
+func loadConfig() (*Config, error) {
+	path := configFilePath()
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open config %s: %w", path, err)
+	}
+	defer f.Close()
+
+	return parseConfig(f)
+}
+
+func parseConfig(r io.Reader) (*Config, error) {
+	cfg := &Config{}
+	cfg.Daemon.SocketPath = defaultSocketPath()
+	cfg.Daemon.DataDir = defaultDataDir()
+
+	var section string
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.TrimPrefix(line, "[")
+			section = strings.TrimSuffix(section, "]")
+			section = strings.TrimSpace(section)
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		val = strings.Trim(val, "\"")
+		switch section {
+		case "daemon":
+			switch key {
+			case "socket_path":
+				cfg.Daemon.SocketPath = val
+			case "data_dir":
+				cfg.Daemon.DataDir = val
+			}
+		case "security":
+			switch key {
+			case "token":
+				cfg.Security.Token = val
+			case "hmac_key":
+				cfg.Security.HMACKey = val
+			case "install_id":
+				cfg.Security.InstallID = val
+			}
+		}
+	}
+	return cfg, sc.Err()
+}
+
+func writeConfig(path, token, hmacKeyHex, installID string) error {
+	cfg := fmt.Sprintf(`# Beart configuration — generated by beart init
+# See docs/ops.md for full documentation
+
+[daemon]
+socket_path = "%s"
+data_dir = "%s"
+
+[security]
+token = "%s"
+hmac_key = "%s"
+install_id = "%s"
+
+[backup]
+enabled = true
+schedule = "0 3 * * 0"
+keep = 8
+
+[logging]
+level = "info"
+format = "json"
+
+[policy]
+default_auto_complete_parent = "review"
+default_auto_reopen_parent = true
+forbid_done_to_backlog = true
+`,
+		defaultSocketPath(), defaultDataDir(),
+		token, hmacKeyHex, installID,
+	)
+
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(cfg), 0600)
+}
+
+func connectDaemon() (*client.Client, error) {
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	if cfg.Security.Token == "" {
+		return nil, fmt.Errorf("no user token in config; run 'beart init' first")
+	}
+	c, err := client.NewClient(cfg.Daemon.SocketPath, cfg.Security.Token)
+	if err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	return c, nil
+}
+
+func printTable(headers []string, rows [][]string) {
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	for i, h := range headers {
+		if i > 0 {
+			fmt.Fprint(w, "\t")
+		}
+		fmt.Fprint(w, h)
+	}
+	fmt.Fprintln(w)
+	for _, row := range rows {
+		for i, cell := range row {
+			if i > 0 {
+				fmt.Fprint(w, "\t")
+			}
+			fmt.Fprint(w, cell)
+		}
+		fmt.Fprintln(w)
+	}
+	w.Flush()
+}
+
+func printKV(kv map[string]string) {
+	for k, v := range kv {
+		fmt.Printf("%s: %s\n", k, v)
+	}
+}
+
+func printJSON(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+func handleDaemon(args []string, jsonOut bool) {
+	fmt.Fprintln(os.Stderr, "Run 'beartd' directly to start the daemon.")
+	fmt.Fprintln(os.Stderr, "For systemd: systemctl --user start beart-daemon")
+	os.Exit(1)
+}
+
+func handleStatus(args []string, jsonOut bool) {
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var status proto.DaemonStatusResult
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodDaemonStatus, nil, &status); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(status)
+		return
+	}
+
+	printKV(map[string]string{
+		"Version":         status.Version,
+		"Uptime":          fmt.Sprintf("%ds", status.UptimeSeconds),
+		"Connections":     fmt.Sprintf("%d", status.ConnCount),
+		"DB Size":         fmt.Sprintf("%d bytes", status.DBSizeBytes),
+		"Schema Version":  fmt.Sprintf("%d", status.SchemaVersion),
+		"Chain Status":    status.ChainStatus,
+	})
+}
+
+func handleBackup(args []string, jsonOut bool) {
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result json.RawMessage
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, "daemon.backup", nil, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Println("Backup completed successfully.")
+}
+
+func handleRestore(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart restore <snapshot>")
+		os.Exit(2)
+	}
+	snapshot := args[0]
+
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	dataFile := dataDBPath(cfg.Daemon.DataDir)
+	backupFile := dataFile + ".bak"
+
+	in, err := os.Open(snapshot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error opening snapshot: %v\n", err)
+		os.Exit(1)
+	}
+	defer in.Close()
+
+	fmt.Fprintln(os.Stderr, "WARNING: Stop the daemon before restoring:")
+	fmt.Fprintln(os.Stderr, "  systemctl --user stop beart-daemon")
+	fmt.Fprintln(os.Stderr, "Proceeding in 3 seconds... Press Ctrl+C to abort")
+	time.Sleep(3 * time.Second)
+
+	if _, err := os.Stat(dataFile); err == nil {
+		if err := os.Rename(dataFile, backupFile); err != nil {
+			fmt.Fprintf(os.Stderr, "error backing up current data.db: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "Existing data.db moved to %s\n", backupFile)
+	}
+
+	out, err := os.OpenFile(dataFile, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error creating %s: %v\n", dataFile, err)
+		os.Exit(1)
+	}
+	defer out.Close()
+
+	if _, err := io.Copy(out, in); err != nil {
+		fmt.Fprintf(os.Stderr, "error copying snapshot: %v\n", err)
+		os.Exit(1)
+	}
+	if err := out.Sync(); err != nil {
+		fmt.Fprintf(os.Stderr, "error syncing snapshot: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Println("Restore complete. Start the daemon:")
+	fmt.Println("  systemctl --user start beart-daemon")
+}
+
+func handleAgent(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart agent add|list|revoke")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "add":
+		handleAgentAdd(args[1:], jsonOut)
+	case "list":
+		handleAgentList(args[1:], jsonOut)
+	case "revoke":
+		handleAgentRevoke(args[1:], jsonOut)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown agent subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleAgentAdd(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("agent add", flag.ContinueOnError)
+	capsJSON := fs.String("caps", "", "capabilities JSON")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	name := fs.Arg(0)
+	if name == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart agent add <name> [--caps <json>]")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	caps := proto.DefaultAgentCapabilities()
+	if *capsJSON != "" {
+		if err := json.Unmarshal([]byte(*capsJSON), &caps); err != nil {
+			fmt.Fprintf(os.Stderr, "error parsing capabilities: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	var result proto.AgentAddResult
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodAgentAdd, proto.AgentAddParams{
+		Name:         name,
+		Capabilities: &caps,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Agent %q created (ID: %s)\n", result.Name, result.ID)
+	fmt.Printf("Token: %s\n", result.Token)
+	fmt.Println("WARNING: This token will NOT be shown again. Store it securely.")
+}
+
+func handleAgentList(args []string, jsonOut bool) {
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.AgentResult]
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodAgentList, proto.AgentListParams{}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"ID", "Name", "Kind", "Enabled"},
+		collect(result.Items, func(a proto.AgentResult) []string {
+			return []string{a.ID, a.Name, string(a.Kind), fmt.Sprintf("%v", a.Enabled)}
+		}),
+	)
+}
+
+func handleAgentRevoke(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart agent revoke <id>")
+		os.Exit(2)
+	}
+	id := args[0]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodAgentRevoke, proto.AgentRevokeParams{ID: id}, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(map[string]string{"status": "revoked", "id": id})
+		return
+	}
+	fmt.Printf("Agent %s revoked.\n", id)
+}
+
+func handleAudit(args []string, jsonOut bool) {
+	if len(args) == 0 || args[0] != "verify" {
+		fmt.Fprintln(os.Stderr, "usage: beart audit verify")
+		os.Exit(2)
+	}
+	handleAuditVerify(args[1:], jsonOut)
+}
+
+func handleAuditVerify(args []string, jsonOut bool) {
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
+	defer c.Close()
+
+	var result proto.AuditVerifyResult
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodAuditVerify, nil, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
+
+	if jsonOut {
+		printJSON(result)
+	} else if result.Ok {
+		fmt.Printf("Chain OK — %d activities verified\n", result.VerifiedCount)
+	} else {
+		fmt.Printf("Chain BROKEN — %d activities verified, %d broken\n", result.VerifiedCount, result.BrokenCount)
+		if result.FirstBrokenActivityID != nil {
+			fmt.Printf("First broken activity: %s\n", *result.FirstBrokenActivityID)
+		}
+	}
+
+	if !result.Ok {
+		os.Exit(1)
+	}
+}
+
+func handleMigrate(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	force := fs.Bool("force", false, "proceed even if daemon is running")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if !*force {
+		if conn, err := net.DialTimeout("unix", cfg.Daemon.SocketPath, 2*time.Second); err == nil {
+			conn.Close()
+			fmt.Fprintln(os.Stderr, "Daemon appears to be running. Stop it first (systemctl --user stop beart-daemon) or use --force to proceed.")
+			os.Exit(1)
+		}
+	}
+
+	dataFile := dataDBPath(cfg.Daemon.DataDir)
+	if _, err := os.Stat(dataFile); os.IsNotExist(err) {
+		fmt.Fprintln(os.Stderr, "data.db not found; run 'beart init' first")
+		os.Exit(1)
+	}
+
+	db, err := sql.Open("sqlite", dataFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error opening database: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA synchronous=NORMAL",
+		"PRAGMA foreign_keys=ON",
+		"PRAGMA busy_timeout=5000",
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			fmt.Fprintf(os.Stderr, "error applying pragma %q: %v\n", p, err)
+			os.Exit(1)
+		}
+	}
+
+	migrations := []struct {
+		Version int
+		SQL     string
+	}{
+		{1, core.MigrationSQL()},
+	}
+
+	var currentVersion int
+	db.QueryRow("PRAGMA user_version").Scan(&currentVersion)
+
+	var applied int
+	for _, m := range migrations {
+		if m.Version <= currentVersion {
+			continue
+		}
+		checksum := sha256.Sum256([]byte(m.SQL))
+		tx, err := db.Begin()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error beginning transaction: %v\n", err)
+			os.Exit(1)
+		}
+		if _, err := tx.Exec(m.SQL); err != nil {
+			tx.Rollback()
+			fmt.Fprintf(os.Stderr, "error applying migration %d: %v\n", m.Version, err)
+			os.Exit(1)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.Version)); err != nil {
+			tx.Rollback()
+			fmt.Fprintf(os.Stderr, "error setting user_version: %v\n", err)
+			os.Exit(1)
+		}
+		now := core.NowMS()
+		if _, err := tx.Exec(
+			"INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?, ?, ?)",
+			m.Version, now, hex.EncodeToString(checksum[:]),
+		); err != nil {
+			tx.Rollback()
+			fmt.Fprintf(os.Stderr, "error recording migration: %v\n", err)
+			os.Exit(1)
+		}
+		if err := tx.Commit(); err != nil {
+			fmt.Fprintf(os.Stderr, "error committing migration: %v\n", err)
+			os.Exit(1)
+		}
+		applied++
+	}
+
+	if jsonOut {
+		printJSON(map[string]int{"applied": applied, "current_version": currentVersion + applied})
+		return
+	}
+	if applied == 0 {
+		fmt.Println("No pending migrations.")
+	} else {
+		fmt.Printf("Applied %d migration(s).\n", applied)
+	}
+}
+
+func handleConfig(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart config show|validate")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "show":
+		handleConfigShow(args[1:], jsonOut)
+	case "validate":
+		handleConfigValidate(args[1:], jsonOut)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown config subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleConfigShow(args []string, jsonOut bool) {
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		redacted := map[string]any{
+			"daemon":   cfg.Daemon,
+			"security": map[string]string{"token": redactToken(cfg.Security.Token), "hmac_key": redactKey(cfg.Security.HMACKey), "install_id": cfg.Security.InstallID},
+		}
+		printJSON(redacted)
+		return
+	}
+	printKV(map[string]string{
+		"daemon.socket_path": cfg.Daemon.SocketPath,
+		"daemon.data_dir":    cfg.Daemon.DataDir,
+		"security.token":     redactToken(cfg.Security.Token),
+		"security.hmac_key":  redactKey(cfg.Security.HMACKey),
+		"security.install_id": cfg.Security.InstallID,
+	})
+}
+
+func handleConfigValidate(args []string, jsonOut bool) {
+	_, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "CONFIG INVALID: %v\n", err)
+		if jsonOut {
+			printJSON(map[string]any{"valid": false, "error": err.Error()})
+		}
+		os.Exit(1)
+	}
+	if jsonOut {
+		printJSON(map[string]any{"valid": true, "error": nil})
+		return
+	}
+	fmt.Println("Config OK.")
+}
+
+func redactToken(s string) string {
+	if len(s) <= 7 {
+		return "***"
+	}
+	return s[:3] + "****" + s[len(s)-4:]
+}
+
+func redactKey(s string) string {
+	if len(s) <= 8 {
+		return "***"
+	}
+	return s[:4] + "****" + s[len(s)-4:]
+}
+
+func handleIssue(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|get|update|state|delete")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "create":
+		handleIssueCreate(args[1:], jsonOut)
+	case "list":
+		handleIssueList(args[1:], jsonOut)
+	case "get":
+		handleIssueGet(args[1:], jsonOut)
+	case "update":
+		handleIssueUpdate(args[1:], jsonOut)
+	case "state":
+		handleIssueState(args[1:], jsonOut)
+	case "delete":
+		handleIssueDelete(args[1:], jsonOut)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown issue subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleIssueCreate(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("issue create", flag.ContinueOnError)
+	projectID := fs.String("project", "", "project ID (required)")
+	title := fs.String("title", "", "issue title (required)")
+	description := fs.String("description", "", "issue description")
+	state := fs.String("state", "", "initial state")
+	priority := fs.String("priority", "", "priority")
+	parentID := fs.String("parent", "", "parent issue ID")
+	assigneeID := fs.String("assignee", "", "assignee actor ID")
+	dueDate := fs.String("due", "", "due date (YYYY-MM-DD)")
+	labels := fs.String("labels", "", "comma-separated label IDs")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *projectID == "" || *title == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart issue create --project <id> --title \"...\" [flags]")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	params := proto.IssueCreateParams{
+		ProjectID:   *projectID,
+		Title:       *title,
+		Description: *description,
+		State:       *state,
+		Priority:    *priority,
+	}
+	if *parentID != "" {
+		params.ParentID = parentID
+	}
+	if *assigneeID != "" {
+		params.AssigneeID = assigneeID
+	}
+	if *dueDate != "" {
+		params.DueDate = dueDate
+	}
+	if *labels != "" {
+		params.Labels = strings.Split(*labels, ",")
+	}
+
+	var result proto.Issue
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueCreate, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Created %s: %s\n", result.IssueKey, result.Title)
+}
+
+func handleIssueList(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("issue list", flag.ContinueOnError)
+	projectID := fs.String("project", "", "filter by project ID")
+	state := fs.String("state", "", "filter by state")
+	assigneeID := fs.String("assignee", "", "filter by assignee ID")
+	limit := fs.Int("limit", 50, "max results (1-200)")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	params := proto.IssueListParams{
+		PageRequest: proto.PageRequest{Limit: *limit},
+	}
+	if *projectID != "" {
+		params.Filter.ProjectID = *projectID
+	}
+	if *state != "" {
+		params.Filter.State = *state
+	}
+	if *assigneeID != "" {
+		params.Filter.AssigneeID = *assigneeID
+	}
+
+	var result proto.PageResponse[proto.Issue]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueList, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"Key", "Title", "State", "Priority", "Assignee"},
+		collect(result.Items, func(i proto.Issue) []string {
+			assignee := ""
+			if i.AssigneeID != nil {
+				assignee = *i.AssigneeID
+			}
+			return []string{i.IssueKey, i.Title, i.State, i.Priority, assignee}
+		}),
+	)
+}
+
+func handleIssueGet(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart issue get <id-or-key>")
+		os.Exit(2)
+	}
+	idOrKey := args[0]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.IssueGetResult
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueGet, proto.IssueGetParams{IssueID: idOrKey}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	i := result.Issue
+	printKV(map[string]string{
+		"ID":       i.ID,
+		"Key":      i.IssueKey,
+		"Title":    i.Title,
+		"State":    i.State,
+		"Priority": i.Priority,
+		"Project":  i.ProjectID,
+		"Version":  fmt.Sprintf("%d", i.Version),
+	})
+}
+
+func handleIssueUpdate(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart issue update <id> [--title ...] [--state ...] [--priority ...]")
+		os.Exit(2)
+	}
+	id := args[0]
+	fs := flag.NewFlagSet("issue update", flag.ContinueOnError)
+	title := fs.String("title", "", "new title")
+	state := fs.String("state", "", "new state")
+	priority := fs.String("priority", "", "new priority")
+	if err := fs.Parse(args[1:]); err != nil {
+		os.Exit(2)
+	}
+
+	if *state != "" && (*title != "" || *priority != "") {
+		fmt.Fprintln(os.Stderr, "error: --state cannot be combined with --title or --priority. Use 'beart issue state <id> <state>' for state changes.")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	if *state != "" {
+		var stateResult proto.IssueUpdateStateResult
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := c.Call(ctx, proto.MethodIssueUpdateState, proto.IssueUpdateStateParams{
+			IssueID: id,
+			State:   *state,
+		}, &stateResult); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		if jsonOut {
+			printJSON(stateResult)
+			return
+		}
+		fmt.Printf("Issue %s state updated to %s (v%d)\n", id, stateResult.State, stateResult.Version)
+		return
+	}
+
+	params := proto.IssueUpdateParams{IssueID: id}
+	if *title != "" {
+		params.Title = title
+	}
+	if *priority != "" {
+		params.Priority = priority
+	}
+
+	var result json.RawMessage
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueUpdate, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Issue %s updated.\n", id)
+}
+
+func handleIssueState(args []string, jsonOut bool) {
+	if len(args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: beart issue state <id> <new-state>")
+		os.Exit(2)
+	}
+	id, newState := args[0], args[1]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.IssueUpdateStateResult
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueUpdateState, proto.IssueUpdateStateParams{
+		IssueID: id,
+		State:   newState,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Issue %s → %s (v%d)\n", id, result.State, result.Version)
+}
+
+func handleIssueDelete(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart issue delete <id>")
+		os.Exit(2)
+	}
+	id := args[0]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueDelete, proto.IssueDeleteParams{IssueID: id}, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(map[string]string{"status": "deleted", "id": id})
+		return
+	}
+	fmt.Printf("Issue %s deleted.\n", id)
+}
+
+func handleProject(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart project create|list|get")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "create":
+		handleProjectCreate(args[1:], jsonOut)
+	case "list":
+		handleProjectList(args[1:], jsonOut)
+	case "get":
+		handleProjectGet(args[1:], jsonOut)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown project subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleProjectCreate(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("project create", flag.ContinueOnError)
+	name := fs.String("name", "", "project name (required)")
+	identifier := fs.String("identifier", "", "project identifier 2-5 chars (required)")
+	description := fs.String("description", "", "project description")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *name == "" || *identifier == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart project create --name \"...\" --identifier XX")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.Project
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodProjectCreate, proto.ProjectCreateParams{
+		Name:       *name,
+		Identifier: *identifier,
+		Description: *description,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Project %q created (ID: %s, identifier: %s)\n", result.Name, result.ID, result.Identifier)
+}
+
+func handleProjectList(args []string, jsonOut bool) {
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.Project]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodProjectList, proto.ProjectListParams{}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"ID", "Name", "Identifier"},
+		collect(result.Items, func(p proto.Project) []string {
+			return []string{p.ID, p.Name, p.Identifier}
+		}),
+	)
+}
+
+func handleProjectGet(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart project get <id-or-identifier>")
+		os.Exit(2)
+	}
+	idOrIdent := args[0]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.Project
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodProjectGet, proto.ProjectGetParams{ProjectID: idOrIdent}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printKV(map[string]string{
+		"ID":         result.ID,
+		"Name":       result.Name,
+		"Identifier": result.Identifier,
+	})
+}
+
+func handleLabel(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart label create|list")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "create":
+		handleLabelCreate(args[1:], jsonOut)
+	case "list":
+		handleLabelList(args[1:], jsonOut)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown label subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleLabelCreate(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("label create", flag.ContinueOnError)
+	projectID := fs.String("project", "", "project ID (required)")
+	name := fs.String("name", "", "label name (required)")
+	color := fs.String("color", "", "color hex code")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *projectID == "" || *name == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart label create --project <id> --name \"...\" [--color #hex]")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.Label
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodLabelCreate, proto.LabelCreateParams{
+		ProjectID: *projectID,
+		Name:      *name,
+		Color:     *color,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Label %q created (ID: %s)\n", result.Name, result.ID)
+}
+
+func handleLabelList(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("label list", flag.ContinueOnError)
+	projectID := fs.String("project", "", "filter by project ID")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.Label]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	params := proto.LabelListParams{}
+	if *projectID != "" {
+		params.ProjectID = *projectID
+	}
+	if err := c.Call(ctx, proto.MethodLabelList, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"ID", "Name", "Color"},
+		collect(result.Items, func(l proto.Label) []string {
+			return []string{l.ID, l.Name, l.Color}
+		}),
+	)
+}
+
+func handleIteration(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart iteration create|list")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "create":
+		handleIterationCreate(args[1:], jsonOut)
+	case "list":
+		handleIterationList(args[1:], jsonOut)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown iteration subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleIterationCreate(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("iteration create", flag.ContinueOnError)
+	projectID := fs.String("project", "", "project ID (required)")
+	name := fs.String("name", "", "iteration name (required)")
+	startDate := fs.String("start", "", "start date YYYY-MM-DD (required)")
+	endDate := fs.String("end", "", "end date YYYY-MM-DD (required)")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *projectID == "" || *name == "" || *startDate == "" || *endDate == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart iteration create --project <id> --name \"...\" --start YYYY-MM-DD --end YYYY-MM-DD")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.Iteration
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIterationCreate, proto.IterationCreateParams{
+		ProjectID: *projectID,
+		Name:      *name,
+		StartDate: *startDate,
+		EndDate:   *endDate,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Iteration %q created (ID: %s)\n", result.Name, result.ID)
+}
+
+func handleIterationList(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("iteration list", flag.ContinueOnError)
+	projectID := fs.String("project", "", "filter by project ID")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.Iteration]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	params := proto.IterationListParams{}
+	if *projectID != "" {
+		params.ProjectID = *projectID
+	}
+	if err := c.Call(ctx, proto.MethodIterationList, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"ID", "Name", "Start", "End"},
+		collect(result.Items, func(it proto.Iteration) []string {
+			return []string{it.ID, it.Name, it.StartDate, it.EndDate}
+		}),
+	)
+}
+
+func handleSearch(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart search \"<query>\"")
+		os.Exit(2)
+	}
+	query := strings.Join(args, " ")
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.SearchResult]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodSearchIssues, proto.SearchIssuesParams{
+		Query: query,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"Key", "Title", "Snippet", "Rank"},
+		collect(result.Items, func(s proto.SearchResult) []string {
+			return []string{s.Issue.IssueKey, s.Issue.Title, s.Snippet, fmt.Sprintf("%.2f", s.Rank)}
+		}),
+	)
+}
+
+func handleActivity(args []string, jsonOut bool) {
+	if len(args) == 0 || args[0] != "list" {
+		fmt.Fprintln(os.Stderr, "usage: beart activity list [--issue <id-or-key>]")
+		os.Exit(2)
+	}
+	handleActivityList(args[1:], jsonOut)
+}
+
+func handleActivityList(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("activity list", flag.ContinueOnError)
+	issueID := fs.String("issue", "", "filter by issue ID or key")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.Activity]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	params := proto.AuditListActivitiesParams{}
+	if *issueID != "" {
+		params.IssueID = *issueID
+	}
+	if err := c.Call(ctx, proto.MethodAuditListActivities, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"ID", "Event", "Actor", "Created"},
+		collect(result.Items, func(a proto.Activity) []string {
+			return []string{a.ID, a.EventType, a.ActorID, a.CreatedAt}
+		}),
+	)
+}
+
+func collect[T any](items []T, fn func(T) []string) [][]string {
+	out := make([][]string, len(items))
+	for i, item := range items {
+		out[i] = fn(item)
+	}
+	return out
+}
+
+func handleInit(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	systemd := fs.Bool("systemd", false, "install systemd user unit")
+	force := fs.Bool("force", false, "overwrite existing configuration")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+
+	configDir := defaultConfigDir()
+	dataDir := defaultDataDir()
+	configPath := configFilePath()
+	dbPath := dataDBPath(dataDir)
+
+	if !*force {
+		if _, err := os.Stat(configPath); err == nil {
+			fmt.Fprintln(os.Stderr, "Already initialized. Use --force to reinitialize.")
+			os.Exit(1)
+		}
+		if _, err := os.Stat(dbPath); err == nil {
+			fmt.Fprintln(os.Stderr, "data.db already exists. Use --force to reinitialize.")
+			os.Exit(1)
+		}
+	}
+
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		fmt.Fprintf(os.Stderr, "error generating token: %v\n", err)
+		os.Exit(1)
+	}
+	userToken := "bt_" + base64.RawURLEncoding.EncodeToString(tokenBytes)
+
+	hmacKeyBytes := make([]byte, 32)
+	if _, err := rand.Read(hmacKeyBytes); err != nil {
+		fmt.Fprintf(os.Stderr, "error generating HMAC key: %v\n", err)
+		os.Exit(1)
+	}
+	hmacKeyHex := hex.EncodeToString(hmacKeyBytes)
+
+	installID := core.NewUUIDv7()
+
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		fmt.Fprintf(os.Stderr, "error creating config dir: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		fmt.Fprintf(os.Stderr, "error creating data dir: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *force {
+		os.Remove(dbPath)
+		os.Remove(dbPath + "-wal")
+		os.Remove(dbPath + "-shm")
+	}
+
+	db, err := openAndMigrate(dbPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error initializing database: %v\n", err)
+		os.Exit(1)
+	}
+
+	userActorID := core.NewUUIDv7()
+	currentUser, err := user.Current()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error getting current user: %v\n", err)
+		os.Exit(1)
+	}
+	userName := currentUser.Username
+
+	tokenHashBytes := sha256.Sum256([]byte(userToken))
+	tokenHash := hex.EncodeToString(tokenHashBytes[:])
+
+	caps, _ := json.Marshal(proto.AllCapabilities())
+	now := core.NowMS()
+
+	tx, err := db.Begin()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error beginning transaction: %v\n", err)
+		os.Exit(1)
+	}
+
+	if _, err := tx.Exec(
+		`INSERT INTO actors (id, name, kind, token_hash, capabilities, enabled, created_at, updated_at)
+		 VALUES (?, ?, 'user', ?, ?, 1, ?, ?)`,
+		userActorID, userName, tokenHash, string(caps), now, now,
+	); err != nil {
+		tx.Rollback()
+		fmt.Fprintf(os.Stderr, "error seeding user actor: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := core.CreateGenesis(tx, hmacKeyBytes, installID); err != nil {
+		tx.Rollback()
+		fmt.Fprintf(os.Stderr, "error creating chain genesis: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := tx.Commit(); err != nil {
+		fmt.Fprintf(os.Stderr, "error committing init: %v\n", err)
+		os.Exit(1)
+	}
+
+	db.Close()
+
+	if err := writeConfig(configPath, userToken, hmacKeyHex, installID); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing config: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *systemd {
+		if err := installSystemdUnit(); err != nil {
+			fmt.Fprintf(os.Stderr, "error installing systemd unit: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Systemd unit installed.")
+	}
+
+	if jsonOut {
+		printJSON(map[string]string{
+			"install_id": installID,
+			"token":      userToken,
+			"config":     configPath,
+			"data_db":    dbPath,
+		})
+		return
+	}
+
+	fmt.Println("Beart initialized.")
+	fmt.Println()
+	fmt.Printf("  Config:  %s\n", configPath)
+	fmt.Printf("  Data:    %s\n", dbPath)
+	fmt.Println()
+	fmt.Println("Next steps:")
+	fmt.Println("  1. Start the daemon:")
+	if *systemd {
+		fmt.Println("     systemctl --user enable --now beart-daemon")
+	} else {
+		fmt.Println("     beart daemon")
+	}
+	fmt.Println("  2. Create a project:")
+	fmt.Println("     beart project create --name \"My Project\" --identifier MP")
+	fmt.Println("  3. Add an agent (for MCP):")
+	fmt.Println("     beart agent add my-agent")
+}
+
+func openAndMigrate(dbPath string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA synchronous=NORMAL",
+		"PRAGMA foreign_keys=ON",
+		"PRAGMA busy_timeout=5000",
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("pragma %q: %w", p, err)
+		}
+	}
+
+	var currentVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&currentVersion); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("read user_version: %w", err)
+	}
+
+	if currentVersion < 1 {
+		migSQL := core.MigrationSQL()
+		checksum := sha256.Sum256([]byte(migSQL))
+		tx, err := db.Begin()
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("begin migration: %w", err)
+		}
+		if _, err := tx.Exec(migSQL); err != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, fmt.Errorf("apply migration 001: %w", err)
+		}
+		if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, fmt.Errorf("set user_version: %w", err)
+		}
+		now := core.NowMS()
+		if _, err := tx.Exec(
+			"INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (1, ?, ?)",
+			now, hex.EncodeToString(checksum[:]),
+		); err != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, fmt.Errorf("record migration: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("commit migration: %w", err)
+		}
+	}
+
+	return db, nil
+}
+
+func installSystemdUnit() error {
+	xdgConfig := os.Getenv("XDG_CONFIG_HOME")
+	if xdgConfig == "" {
+		home, _ := os.UserHomeDir()
+		xdgConfig = filepath.Join(home, ".config")
+	}
+	unitDir := filepath.Join(xdgConfig, "systemd", "user")
+	if err := os.MkdirAll(unitDir, 0700); err != nil {
+		return err
+	}
+
+	unit := `[Unit]
+Description=Beart issue tracker daemon
+Documentation=https://github.com/tomanator/beart
+
+[Service]
+ExecStart=%s/beartd
+Type=notify
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=default.target
+`
+
+	unitPath := filepath.Join(unitDir, "beart-daemon.service")
+
+	binPath, err := os.Executable()
+	if err != nil {
+		binPath = "/usr/local/bin/beartd"
+	}
+
+	unitContent := fmt.Sprintf(unit, filepath.Dir(binPath))
+	if err := os.WriteFile(unitPath, []byte(unitContent), 0600); err != nil {
+		return err
+	}
+
+	exec.Command("systemctl", "--user", "daemon-reload").Run()
+	return nil
+}
+
+
