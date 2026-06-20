@@ -1,0 +1,505 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+
+	"github.com/tomanator/beart/internal/proto"
+)
+
+type CoreHandler struct {
+	db      *DB
+	store   *Store
+	search  *SearchEngine
+	writer  *Writer
+	hmacKey []byte
+}
+
+func NewCoreHandler(db *DB, store *Store, search *SearchEngine, writer *Writer, hmacKey []byte) *CoreHandler {
+	return &CoreHandler{
+		db:      db,
+		store:   store,
+		search:  search,
+		writer:  writer,
+		hmacKey: hmacKey,
+	}
+}
+
+func readDB(db *DB) *sql.DB {
+	return db.Readers[0]
+}
+
+func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	if !rc.Actor.Capabilities.IsAllowed(req.Method) {
+		return nil, proto.ErrCapabilityDenied(req.Method, rc.Actor.ID)
+	}
+	switch req.Method {
+	case proto.MethodSessionHello:
+		return h.handleSessionHello(ctx, rc, req)
+	case proto.MethodSessionBye:
+		return h.handleSessionBye(ctx, rc, req)
+	case proto.MethodSessionPing:
+		return h.handleSessionPing(ctx, rc, req)
+	case proto.MethodDaemonStatus:
+		return h.handleDaemonStatus(ctx, rc, req)
+
+	case proto.MethodProjectCreate, proto.MethodProjectUpdate, proto.MethodProjectDelete, proto.MethodProjectRestore,
+		proto.MethodIterationCreate, proto.MethodIterationUpdate, proto.MethodIterationDelete,
+		proto.MethodLabelCreate, proto.MethodLabelUpdate, proto.MethodLabelDelete,
+		proto.MethodLabelAssign, proto.MethodLabelUnassign,
+		proto.MethodIssueCreate, proto.MethodIssueUpdate, proto.MethodIssueUpdateState,
+		proto.MethodIssueDelete, proto.MethodIssueRestore, proto.MethodIssueReparent,
+		proto.MethodIssueSetAssignee, proto.MethodIssueSetPriority, proto.MethodIssueSetDue,
+		proto.MethodIssueChangeIteration,
+		proto.MethodDependencyAdd, proto.MethodDependencyRemove,
+		proto.MethodCommentAdd, proto.MethodCommentUpdate, proto.MethodCommentDelete:
+		return h.writeOp(req)
+
+	case proto.MethodProjectGet:
+		return h.handleProjectGet(ctx, rc, req)
+	case proto.MethodProjectList:
+		return h.handleProjectList(ctx, rc, req)
+	case proto.MethodIterationGet:
+		return h.handleIterationGet(ctx, rc, req)
+	case proto.MethodIterationList:
+		return h.handleIterationList(ctx, rc, req)
+	case proto.MethodLabelGet:
+		return h.handleLabelGet(ctx, rc, req)
+	case proto.MethodLabelList:
+		return h.handleLabelList(ctx, rc, req)
+	case proto.MethodIssueGet:
+		return h.handleIssueGet(ctx, rc, req)
+	case proto.MethodIssueGetTree:
+		return h.handleIssueGetTree(ctx, rc, req)
+	case proto.MethodIssueList:
+		return h.handleIssueList(ctx, rc, req)
+	case proto.MethodDependencyList:
+		return h.handleDependencyList(ctx, rc, req)
+	case proto.MethodCommentList:
+		return h.handleCommentList(ctx, rc, req)
+	case proto.MethodCommentGet:
+		return h.handleCommentGet(ctx, rc, req)
+	case proto.MethodSearchIssues:
+		return h.handleSearchIssues(ctx, rc, req)
+	case proto.MethodAuditVerify:
+		return h.handleAuditVerify(ctx, rc, req)
+	case proto.MethodAuditListActivities:
+		return h.handleAuditListActivities(ctx, rc, req)
+	case proto.MethodAgentAdd:
+		return h.handleAgentAdd(ctx, rc, req)
+	case proto.MethodAgentList:
+		return h.handleAgentList(ctx, rc, req)
+	case proto.MethodAgentRevoke:
+		return h.handleAgentRevoke(ctx, rc, req)
+	case proto.MethodAgentUpdate:
+		return h.handleAgentUpdate(ctx, rc, req)
+	default:
+		return nil, proto.NewError(-32601, "Method not found: "+req.Method, nil)
+	}
+}
+
+func (h *CoreHandler) writeOp(req proto.Request) (json.RawMessage, *proto.RPCError) {
+	wr := proto.NewWriteRequest(req.Method, req.Params)
+	h.writer.Submit(wr)
+	result := <-wr.Result
+	return result.Data, result.Error
+}
+
+func (h *CoreHandler) handleSessionHello(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	return reply(map[string]interface{}{
+		"actor":            rc.Actor,
+		"protocol_version": rc.ProtocolVersion,
+	})
+}
+
+func (h *CoreHandler) handleSessionBye(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	return reply(map[string]bool{"success": true})
+}
+
+func (h *CoreHandler) handleSessionPing(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	return reply(map[string]bool{"pong": true})
+}
+
+func (h *CoreHandler) handleDaemonStatus(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	return reply(map[string]interface{}{
+		"version": "0.1.0",
+		"healthy": true,
+	})
+}
+
+func (h *CoreHandler) handleProjectGet(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.ProjectGetParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	project, err := h.store.GetProject(readDB(h.db), params.ProjectID)
+	if err != nil {
+		return nil, proto.ErrNotFound("project", params.ProjectID)
+	}
+	return reply(project)
+}
+
+func (h *CoreHandler) handleProjectList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.ProjectListParams
+	if req.Params != nil {
+		json.Unmarshal(req.Params, &params)
+	}
+	projects, err := h.store.ListProjects(readDB(h.db), params.Limit)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return reply(proto.PageResponse[*proto.Project]{
+		Items: projects,
+	})
+}
+
+func (h *CoreHandler) handleIterationGet(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.IterationGetParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	it, err := h.store.GetIteration(readDB(h.db), params.IterationID)
+	if err != nil {
+		return nil, proto.ErrNotFound("iteration", params.IterationID)
+	}
+	return reply(it)
+}
+
+func (h *CoreHandler) handleIterationList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.IterationListParams
+	if req.Params != nil {
+		json.Unmarshal(req.Params, &params)
+	}
+	its, err := h.store.ListIterations(readDB(h.db), params.ProjectID, params.Limit)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return reply(proto.PageResponse[*proto.Iteration]{
+		Items: its,
+	})
+}
+
+func (h *CoreHandler) handleLabelGet(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.LabelGetParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	label, err := h.store.GetLabel(readDB(h.db), params.LabelID)
+	if err != nil {
+		return nil, proto.ErrNotFound("label", params.LabelID)
+	}
+	return reply(label)
+}
+
+func (h *CoreHandler) handleLabelList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.LabelListParams
+	if req.Params != nil {
+		json.Unmarshal(req.Params, &params)
+	}
+	labels, err := h.store.ListLabels(readDB(h.db), params.ProjectID, params.Limit)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return reply(proto.PageResponse[*proto.Label]{
+		Items: labels,
+	})
+}
+
+func (h *CoreHandler) handleIssueGet(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.IssueGetParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	rdb := readDB(h.db)
+	issue, err := h.store.GetIssue(rdb, params.IssueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", params.IssueID)
+	}
+	children, _ := h.store.GetIssueChildren(rdb, params.IssueID)
+	blocking, _ := h.store.GetIssueBlocking(rdb, params.IssueID)
+	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, params.IssueID)
+	labels, _ := h.store.GetIssueLabels(rdb, params.IssueID)
+	var parent *proto.Issue
+	if issue.ParentID != nil {
+		parent, _ = h.store.GetIssue(rdb, *issue.ParentID)
+	}
+	return reply(proto.IssueGetResult{
+		Issue: issue,
+		Refs: proto.IssueRefs{
+			Parent:     parent,
+			Children:   children,
+			ChildCount: len(children),
+			Blocking:   blocking,
+			BlockedBy:  blockedBy,
+			Labels:     labels,
+		},
+	})
+}
+
+func (h *CoreHandler) handleIssueGetTree(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.IssueGetTreeParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if params.Depth <= 0 {
+		params.Depth = 10
+	}
+	tree, rpcErr := h.buildIssueTree(readDB(h.db), params.IssueID, 0, params.Depth)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(tree)
+}
+
+func (h *CoreHandler) buildIssueTree(rdb *sql.DB, issueID string, depth, maxDepth int) (*proto.IssueTreeResult, *proto.RPCError) {
+	if depth >= maxDepth {
+		return nil, nil
+	}
+	issue, err := h.store.GetIssue(rdb, issueID)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", issueID)
+	}
+	children, err := h.store.GetIssueChildren(rdb, issueID)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	result := &proto.IssueTreeResult{Issue: issue}
+	for _, child := range children {
+		childResult, rpcErr := h.buildIssueTree(rdb, child.ID, depth+1, maxDepth)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		if childResult != nil {
+			result.Children = append(result.Children, childResult)
+		}
+	}
+	return result, nil
+}
+
+func (h *CoreHandler) handleIssueList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.IssueListParams
+	if req.Params != nil {
+		json.Unmarshal(req.Params, &params)
+	}
+	maxLimit := params.Limit
+	if maxLimit <= 0 || maxLimit > 200 {
+		maxLimit = 50
+	}
+	issues, err := h.store.ListIssues(readDB(h.db), maxLimit, params.Cursor, params.Sort, params.Order, params.Filter)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	nextCursor := ""
+	if len(issues) > maxLimit {
+		nextCursor = issues[maxLimit-1].ID
+		issues = issues[:maxLimit]
+	}
+	return reply(proto.PageResponse[*proto.Issue]{
+		Items:      issues,
+		NextCursor: nextCursor,
+	})
+}
+
+func (h *CoreHandler) handleDependencyList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.DependencyListParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	rdb := readDB(h.db)
+	blocking, _ := h.store.GetIssueBlocking(rdb, params.IssueID)
+	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, params.IssueID)
+	return reply(proto.DependencyListResult{
+		Blocking:  blocking,
+		BlockedBy: blockedBy,
+	})
+}
+
+func (h *CoreHandler) handleCommentList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.CommentListParams
+	if req.Params != nil {
+		json.Unmarshal(req.Params, &params)
+	}
+	comments, err := h.store.ListComments(readDB(h.db), params.IssueID, params.Limit)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return reply(proto.PageResponse[*proto.IssueComment]{
+		Items: comments,
+	})
+}
+
+func (h *CoreHandler) handleCommentGet(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.CommentGetParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	comment, err := h.store.GetComment(readDB(h.db), params.CommentID)
+	if err != nil {
+		return nil, proto.ErrNotFound("comment", params.CommentID)
+	}
+	return reply(comment)
+}
+
+func (h *CoreHandler) handleSearchIssues(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.SearchIssuesParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if params.Query == "" {
+		return nil, proto.ErrValidation("query", "required")
+	}
+	results, err := h.search.SearchIssues(readDB(h.db), params.Query, params.Limit)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return reply(proto.PageResponse[*proto.SearchResult]{
+		Items: results,
+	})
+}
+
+func (h *CoreHandler) handleAuditVerify(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	result, err := VerifyChain(readDB(h.db), h.hmacKey)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	return reply(result)
+}
+
+func (h *CoreHandler) handleAuditListActivities(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.AuditListActivitiesParams
+	if req.Params != nil {
+		json.Unmarshal(req.Params, &params)
+	}
+	activities, err := h.store.ListActivities(readDB(h.db), params.IssueID, params.Limit, params.Cursor)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	maxLimit := params.Limit
+	if maxLimit <= 0 || maxLimit > 200 {
+		maxLimit = 50
+	}
+	nextCursor := ""
+	if len(activities) > maxLimit {
+		nextCursor = activities[maxLimit-1].ID
+		activities = activities[:maxLimit]
+	}
+	return reply(proto.PageResponse[*proto.Activity]{
+		Items:      activities,
+		NextCursor: nextCursor,
+	})
+}
+
+func (h *CoreHandler) handleAgentAdd(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.AgentAddParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if params.Name == "" {
+		return nil, proto.ErrValidation("name", "required")
+	}
+	tokenKey := make([]byte, 32)
+	if _, err := rand.Read(tokenKey); err != nil {
+		return nil, proto.ErrInternal("failed to generate token")
+	}
+	token := "bt_" + base64.RawURLEncoding.EncodeToString(tokenKey)
+	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+
+	id := NewUUIDv7()
+	caps := proto.DefaultAgentCapabilities()
+	if params.Capabilities != nil {
+		caps = *params.Capabilities
+	}
+	payload, _ := json.Marshal(map[string]interface{}{
+		"actor": map[string]interface{}{
+			"id":           id,
+			"name":         params.Name,
+			"kind":         string(proto.ActorKindAgent),
+			"capabilities": caps,
+			"enabled":      true,
+		},
+		"token_hash": tokenHash,
+	})
+	wr := proto.NewWriteRequest(proto.MethodAgentAdd, payload)
+	h.writer.Submit(wr)
+	result := <-wr.Result
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	return reply(proto.AgentAddResult{
+		AgentResult: proto.AgentResult{
+			ID:      id,
+			Name:    params.Name,
+			Kind:    proto.ActorKindAgent,
+			Enabled: true,
+		},
+		Token: token,
+	})
+}
+
+func (h *CoreHandler) handleAgentList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	actors, err := h.store.ListActors(readDB(h.db), 200)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	var results []proto.AgentResult
+	for _, a := range actors {
+		results = append(results, proto.AgentResult{
+			ID:      a.ID,
+			Name:    a.Name,
+			Kind:    a.Kind,
+			Enabled: a.Enabled,
+		})
+	}
+	return reply(proto.PageResponse[proto.AgentResult]{
+		Items: results,
+	})
+}
+
+func (h *CoreHandler) handleAgentRevoke(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.AgentRevokeParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	wr := proto.NewWriteRequest(proto.MethodAgentRevoke, req.Params)
+	h.writer.Submit(wr)
+	result := <-wr.Result
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	return reply(map[string]bool{"success": true})
+}
+
+func (h *CoreHandler) handleAgentUpdate(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.AgentUpdateParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	updates := map[string]interface{}{}
+	if params.Name != nil {
+		updates["name"] = *params.Name
+	}
+	if params.Capabilities != nil {
+		capsJSON, _ := json.Marshal(params.Capabilities)
+		updates["capabilities"] = string(capsJSON)
+	}
+	if err := h.store.UpdateActor(readDB(h.db), params.ID, updates); err != nil {
+		return nil, toRPC(err)
+	}
+	actor, err := h.store.GetActor(readDB(h.db), params.ID)
+	if err != nil {
+		return nil, proto.ErrNotFound("agent", params.ID)
+	}
+	return reply(proto.AgentResult{
+		ID:      actor.ID,
+		Name:    actor.Name,
+		Kind:    actor.Kind,
+		Enabled: actor.Enabled,
+	})
+}
+
+
