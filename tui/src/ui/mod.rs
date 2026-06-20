@@ -19,18 +19,43 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let main_area = chunks[0];
     let status_area = chunks[1];
 
-    let main_chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Length(28),
-            Constraint::Min(30),
-            Constraint::Min(40),
-        ])
-        .split(main_area);
+    match app.view {
+        View::Board => {
+            views::render_board_view(frame, main_area, app);
+        }
+        View::Backlog | View::Mine | View::Blocked | View::Search | View::Activity => {
+            let main_chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(28), Constraint::Min(1)])
+                .split(main_area);
 
-    render_sidebar(frame, main_chunks[0], app);
-    render_issue_list(frame, main_chunks[1], app);
-    render_detail(frame, main_chunks[2], app);
+            render_sidebar(frame, main_chunks[0], app);
+
+            match app.view {
+                View::Backlog => views::render_backlog_view(frame, main_chunks[1], app),
+                View::Mine => views::render_mine_view(frame, main_chunks[1], app),
+                View::Blocked => views::render_blocked_view(frame, main_chunks[1], app),
+                View::Search => views::render_search_view(frame, main_chunks[1], app),
+                View::Activity => views::render_activity_view(frame, main_chunks[1], app),
+                _ => unreachable!(),
+            }
+        }
+        _ => {
+            let main_chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Length(28),
+                    Constraint::Min(30),
+                    Constraint::Min(40),
+                ])
+                .split(main_area);
+
+            render_sidebar(frame, main_chunks[0], app);
+            render_issue_list(frame, main_chunks[1], app);
+            render_detail(frame, main_chunks[2], app);
+        }
+    }
+
     render_status_bar(frame, status_area, app);
 
     if app.command_palette.open {
