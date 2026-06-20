@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tomanator/beart/internal/mcp"
+	"github.com/toman92/beart/internal/mcp"
 )
 
 func main() {

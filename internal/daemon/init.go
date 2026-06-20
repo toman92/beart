@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
-	"github.com/tomanator/beart/internal/core"
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/core"
+	"github.com/toman92/beart/internal/proto"
 )
 
 type FirstRunSecrets struct {

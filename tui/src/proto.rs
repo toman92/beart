@@ -1049,7 +1049,7 @@ mod tests {
             },
             actor: Actor {
                 id: "actor-1".into(),
-                name: "tomanator".into(),
+                name: "toman92".into(),
                 kind: ActorKind::User,
                 capabilities: CapabilitySet {
                     allow: vec!["*".into()],
@@ -1060,7 +1060,7 @@ mod tests {
         };
         let json = serde_json::to_string(&result).unwrap();
         let deserialized: SessionReadyResult = serde_json::from_str(&json).unwrap();
-        assert_eq!(deserialized.actor.name, "tomanator");
+        assert_eq!(deserialized.actor.name, "toman92");
         assert_eq!(deserialized.actor.kind, ActorKind::User);
     }
 

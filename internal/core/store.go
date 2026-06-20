@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/proto"
 )
 
 type Querier interface {

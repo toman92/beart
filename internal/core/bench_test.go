@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/proto"
 )
 
 // benchFixture creates a deterministic test database seeded with:

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/proto"
 )
 
 type TokenValidator func(ctx context.Context, tokenHash string) (proto.Actor, error)

@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tomanator/beart/internal/daemon"
+	"github.com/toman92/beart/internal/daemon"
 )
 
 var shutdownRequested bool

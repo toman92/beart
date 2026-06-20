@@ -1,6 +1,6 @@
 package core
 
-import "github.com/tomanator/beart/internal/proto"
+import "github.com/toman92/beart/internal/proto"
 
 var validStates = map[string]bool{
 	proto.StateBacklog:    true,

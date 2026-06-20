@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tomanator/beart/internal/core"
+	"github.com/toman92/beart/internal/core"
 )
 
 func TestDefaultConfig(t *testing.T) {

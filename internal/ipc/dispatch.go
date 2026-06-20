@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/proto"
 )
 
 var readMethods = map[string]bool{

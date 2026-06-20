@@ -49,7 +49,7 @@ client ◀──session.ready── server   (or error)
   "result": {
     "protocol_version": 1,
     "server": { "name": "beartd", "version": "0.1.0" },
-    "actor": { "id": "...", "name": "tomanator", "kind": "user", "capabilities": ["*"] }
+    "actor": { "id": "...", "name": "toman92", "kind": "user", "capabilities": ["*"] }
   },
   "id": 1
 }

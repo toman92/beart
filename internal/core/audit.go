@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tomanator/beart/internal/proto"
+	"github.com/toman92/beart/internal/proto"
 )
 
 type ChainHead struct {

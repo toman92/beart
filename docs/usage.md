@@ -43,7 +43,7 @@ This guide covers everything you need to use Beart: the CLI, the TUI, AI agent i
 ### Quick install
 
 ```bash
-curl -sL https://raw.githubusercontent.com/tomanator/beart/main/deploy/install.sh | bash
+curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
 ```
 
 This downloads the binaries, installs the systemd unit, and runs `beart init --systemd`.
@@ -51,7 +51,7 @@ This downloads the binaries, installs the systemd unit, and runs `beart init --s
 ### Build from source
 
 ```bash
-git clone https://github.com/tomanator/beart.git
+git clone https://github.com/toman92/beart.git
 cd beart
 
 # Go binaries

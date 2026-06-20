@@ -2,6 +2,8 @@
 
 A local-native issue tracker for Linux. Plan and track issues across projects — built for developers and AI agents alike.
 
+> **Beart** (pronounced *byart*) is an Irish word meaning *plan*, *measure*, *action*, or *step* — a fitting name for a tool about planning and tracking work. Pronounced like "Bart" with a subtle *y* sound after the *b*.
+
 Beart is a lightweight, secure, offline-first issue tracker that runs entirely on your machine. No cloud, no account, no telemetry. It's designed to be heavily used by AI agents via a robust [MCP](https://modelcontextprotocol.io) implementation, while remaining a fast, keyboard-driven tool for humans.
 
 ```
@@ -37,13 +39,13 @@ Beart is a lightweight, secure, offline-first issue tracker that runs entirely o
 
 ```bash
 # Quick install (downloads binaries + sets up systemd)
-curl -sL https://raw.githubusercontent.com/tomanator/beart/main/deploy/install.sh | bash
+curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
 ```
 
 Or build from source:
 
 ```bash
-git clone https://github.com/tomanator/beart.git
+git clone https://github.com/toman92/beart.git
 cd beart
 
 # Build the Go binaries
