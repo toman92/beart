@@ -1,0 +1,475 @@
+use crate::client::{Client, NotificationEnvelope};
+use crate::proto;
+use anyhow::Result;
+use std::time::Instant;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    AllIssues,
+    Project,
+    Iteration,
+    Board,
+    Backlog,
+    Mine,
+    Blocked,
+    Search,
+    Activity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusPane {
+    Sidebar,
+    IssueList,
+    Detail,
+}
+
+#[derive(Debug, Clone)]
+pub struct NotificationToast {
+    pub message: String,
+    pub created_at: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandPalette {
+    pub open: bool,
+    pub input: String,
+    pub cursor: usize,
+    pub matches: Vec<CommandMatch>,
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandMatch {
+    pub label: String,
+    pub action: CommandAction,
+}
+
+#[derive(Debug, Clone)]
+pub enum CommandAction {
+    SwitchView(View),
+    JumpIssue(String),
+    Help,
+    Quit,
+    Refresh,
+}
+
+#[derive(Default)]
+pub struct QuickFilter {
+    pub state: Option<String>,
+    pub assignee_id: Option<String>,
+    pub label_id: Option<String>,
+    pub priority: Option<String>,
+    pub project_id: Option<String>,
+    pub iteration_id: Option<String>,
+    pub blocked: Option<bool>,
+    pub due_soon: bool,
+    pub overdue: bool,
+}
+
+pub struct App {
+    pub client: Client,
+    pub view: View,
+    pub focus: FocusPane,
+    pub issues: Vec<proto::Issue>,
+    pub projects: Vec<proto::Project>,
+    pub iterations: Vec<proto::Iteration>,
+    pub labels: Vec<proto::Label>,
+    pub selected_issue_idx: usize,
+    pub sidebar_selected: usize,
+    pub detail_issue: Option<proto::IssueGetResult>,
+    pub detail_activities: Vec<proto::Activity>,
+    pub detail_comments: Vec<proto::IssueComment>,
+    pub pagination: Option<String>,
+    pub quick_filters: QuickFilter,
+    pub command_palette: CommandPalette,
+    pub notifications: Vec<NotificationToast>,
+    pub status_message: Option<(String, Instant)>,
+    pub search_query: String,
+    pub search_results: Vec<proto::SearchResult>,
+    pub last_refresh: Instant,
+    pub loading: bool,
+    pub error_message: Option<String>,
+}
+
+impl CommandPalette {
+    pub fn new() -> Self {
+        CommandPalette {
+            open: false,
+            input: String::new(),
+            cursor: 0,
+            matches: vec![],
+            selected: 0,
+        }
+    }
+
+    pub fn build_matches(&self) -> Vec<CommandMatch> {
+        let all_commands = vec![
+            CommandMatch {
+                label: "View: All Issues".into(),
+                action: CommandAction::SwitchView(View::AllIssues),
+            },
+            CommandMatch {
+                label: "View: Project".into(),
+                action: CommandAction::SwitchView(View::Project),
+            },
+            CommandMatch {
+                label: "View: Iteration".into(),
+                action: CommandAction::SwitchView(View::Iteration),
+            },
+            CommandMatch {
+                label: "View: Board".into(),
+                action: CommandAction::SwitchView(View::Board),
+            },
+            CommandMatch {
+                label: "View: Backlog".into(),
+                action: CommandAction::SwitchView(View::Backlog),
+            },
+            CommandMatch {
+                label: "View: Mine".into(),
+                action: CommandAction::SwitchView(View::Mine),
+            },
+            CommandMatch {
+                label: "View: Blocked".into(),
+                action: CommandAction::SwitchView(View::Blocked),
+            },
+            CommandMatch {
+                label: "View: Activity".into(),
+                action: CommandAction::SwitchView(View::Activity),
+            },
+            CommandMatch {
+                label: "Refresh".into(),
+                action: CommandAction::Refresh,
+            },
+            CommandMatch {
+                label: "Help (?)".into(),
+                action: CommandAction::Help,
+            },
+            CommandMatch {
+                label: "Quit (q)".into(),
+                action: CommandAction::Quit,
+            },
+        ];
+
+        if self.input.is_empty() {
+            return all_commands;
+        }
+
+        let lower = self.input.to_lowercase();
+        all_commands
+            .into_iter()
+            .filter(|m| m.label.to_lowercase().contains(&lower))
+            .collect()
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        self.input.insert(self.cursor, c);
+        self.cursor += 1;
+        self.matches = self.build_matches();
+        self.selected = 0;
+    }
+
+    pub fn delete_char(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            self.input.remove(self.cursor);
+            self.matches = self.build_matches();
+            self.selected = 0;
+        }
+    }
+
+    pub fn move_cursor_left(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+        }
+    }
+
+    pub fn move_cursor_right(&mut self) {
+        if self.cursor < self.input.len() {
+            self.cursor += 1;
+        }
+    }
+
+    pub fn select_prev(&mut self) {
+        if self.selected > 0 {
+            self.selected -= 1;
+        }
+    }
+
+    pub fn select_next(&mut self) {
+        if self.selected + 1 < self.matches.len() {
+            self.selected += 1;
+        }
+    }
+
+    pub fn selected_action(&self) -> Option<CommandAction> {
+        self.matches.get(self.selected).map(|m| m.action.clone())
+    }
+}
+
+impl App {
+    pub fn new(client: Client) -> Self {
+        let issues = Vec::new();
+        let mut cmd_palette = CommandPalette::new();
+        cmd_palette.matches = cmd_palette.build_matches();
+        App {
+            client,
+            view: View::AllIssues,
+            focus: FocusPane::IssueList,
+            issues,
+            projects: Vec::new(),
+            iterations: Vec::new(),
+            labels: Vec::new(),
+            selected_issue_idx: 0,
+            sidebar_selected: 0,
+            detail_issue: None,
+            detail_activities: Vec::new(),
+            detail_comments: Vec::new(),
+            pagination: None,
+            quick_filters: QuickFilter::default(),
+            command_palette: cmd_palette,
+            notifications: Vec::new(),
+            status_message: None,
+            search_query: String::new(),
+            search_results: Vec::new(),
+            last_refresh: Instant::now(),
+            loading: false,
+            error_message: None,
+        }
+    }
+
+    pub fn fetch_projects(&mut self) -> Result<()> {
+        let result: proto::PageResponse<proto::Project> = self
+            .client
+            .call_typed(proto::METHOD_PROJECT_LIST, None)?;
+        self.projects = result.items;
+        Ok(())
+    }
+
+    pub fn fetch_all_issues(&mut self) -> Result<()> {
+        self.loading = true;
+        let filter = build_filter_from_quick(&self.quick_filters);
+        let params = proto::IssueListParams {
+            page: proto::PageRequest {
+                limit: 100,
+                cursor: None,
+                sort: Some("updated_at".into()),
+                order: Some("desc".into()),
+                filter,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::Issue> = self
+            .client
+            .call_typed(proto::METHOD_ISSUE_LIST, Some(params_value))?;
+        self.issues = result.items;
+        self.pagination = if result.next_cursor.is_empty() {
+            None
+        } else {
+            Some(result.next_cursor)
+        };
+        if self.selected_issue_idx >= self.issues.len() {
+            self.selected_issue_idx = self.issues.len().saturating_sub(1);
+        }
+        self.loading = false;
+        Ok(())
+    }
+
+    pub fn fetch_issue_detail(&mut self, issue_id: &str) -> Result<()> {
+        let params = proto::IssueGetParams {
+            issue_id: issue_id.to_string(),
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::IssueGetResult = self
+            .client
+            .call_typed(proto::METHOD_ISSUE_GET, Some(params_value))?;
+        self.detail_issue = Some(result);
+        Ok(())
+    }
+
+    pub fn fetch_issue_activities(&mut self, issue_id: &str) -> Result<()> {
+        let params = proto::AuditListActivitiesParams {
+            issue_id: Some(issue_id.to_string()),
+            page: proto::PageRequest {
+                limit: 20,
+                cursor: None,
+                sort: None,
+                order: None,
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::Activity> = self
+            .client
+            .call_typed(proto::METHOD_AUDIT_LIST_ACTIVITIES, Some(params_value))?;
+        self.detail_activities = result.items;
+        Ok(())
+    }
+
+    pub fn fetch_issue_comments(&mut self, issue_id: &str) -> Result<()> {
+        let params = proto::CommentListParams {
+            issue_id: issue_id.to_string(),
+            page: proto::PageRequest {
+                limit: 50,
+                cursor: None,
+                sort: None,
+                order: None,
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::IssueComment> = self
+            .client
+            .call_typed(proto::METHOD_COMMENT_LIST, Some(params_value))?;
+        self.detail_comments = result.items;
+        Ok(())
+    }
+
+    pub fn fetch_iterations(&mut self) -> Result<()> {
+        let params = proto::IterationListParams {
+            project_id: None,
+            page: proto::PageRequest {
+                limit: 50,
+                cursor: None,
+                sort: None,
+                order: None,
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::Iteration> = self
+            .client
+            .call_typed(proto::METHOD_ITERATION_LIST, Some(params_value))?;
+        self.iterations = result.items;
+        Ok(())
+    }
+
+    pub fn fetch_labels(&mut self) -> Result<()> {
+        let result: proto::PageResponse<proto::Label> = self
+            .client
+            .call_typed(proto::METHOD_LABEL_LIST, None)?;
+        self.labels = result.items;
+        Ok(())
+    }
+
+    pub fn search_issues(&mut self, query: &str) -> Result<()> {
+        self.loading = true;
+        let params = proto::SearchIssuesParams {
+            query: query.to_string(),
+            page: proto::PageRequest {
+                limit: 50,
+                cursor: None,
+                sort: None,
+                order: None,
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::SearchResult> = self
+            .client
+            .call_typed(proto::METHOD_SEARCH_ISSUES, Some(params_value))?;
+        let search_items = result.items;
+        self.search_results = search_items;
+        self.issues = self.search_results.iter().map(|sr| sr.issue.clone()).collect();
+        self.view = View::Search;
+        self.search_query = query.to_string();
+        self.loading = false;
+        Ok(())
+    }
+
+    pub fn refresh(&mut self) {
+        let _ = self.fetch_projects();
+        let _ = self.fetch_all_issues();
+        let _ = self.fetch_iterations();
+        let _ = self.fetch_labels();
+        if let Some(detail) = &self.detail_issue {
+            let issue_id = detail.issue.id.clone();
+            let _ = self.fetch_issue_detail(&issue_id);
+            let _ = self.fetch_issue_activities(&issue_id);
+            let _ = self.fetch_issue_comments(&issue_id);
+        }
+        self.last_refresh = Instant::now();
+    }
+
+    pub fn select_issue(&mut self, idx: usize) {
+        if idx < self.issues.len() {
+            self.selected_issue_idx = idx;
+            if let Some(issue) = self.issues.get(idx) {
+                let issue_id = issue.id.clone();
+                let _ = self.fetch_issue_detail(&issue_id);
+                let _ = self.fetch_issue_activities(&issue_id);
+                let _ = self.fetch_issue_comments(&issue_id);
+            }
+        }
+    }
+
+    pub fn set_status(&mut self, msg: String) {
+        self.status_message = Some((msg, Instant::now()));
+    }
+
+    pub fn add_notification_toast(&mut self, msg: String) {
+        self.notifications.push(NotificationToast {
+            message: msg,
+            created_at: Instant::now(),
+        });
+        if self.notifications.len() > 5 {
+            self.notifications.remove(0);
+        }
+    }
+
+    pub fn handle_notification(&mut self, env: &NotificationEnvelope) {
+        let method = &env.notification.method;
+        match method.as_str() {
+            "issue.created" | "issue.updated" | "issue.state_changed" | "issue.deleted"
+            | "issue.restored" | "dependency.added" | "dependency.removed" | "comment.added"
+            | "comment.updated" | "comment.deleted" => {
+                let _ = self.fetch_all_issues();
+                if let Some(ref mut detail) = self.detail_issue {
+                    let issue_id = detail.issue.id.clone();
+                    let _ = self.fetch_issue_detail(&issue_id);
+                    let _ = self.fetch_issue_activities(&issue_id);
+                }
+                if let Some(params) = &env.notification.params {
+                    if let Ok(ev) =
+                        serde_json::from_value::<proto::IssueEventParams>(params.clone())
+                    {
+                        let toast = format!("{} updated {}", ev.actor_name, ev.issue_key);
+                        self.add_notification_toast(toast);
+                    }
+                }
+            }
+            "subscription.lag" => {
+                self.set_status("Subscription lag — re-fetched".into());
+                let _ = self.fetch_all_issues();
+            }
+            "connection.closed" => {
+                self.set_status("Connection to daemon lost".into());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
+    if qf.state.is_none()
+        && qf.assignee_id.is_none()
+        && qf.label_id.is_none()
+        && qf.priority.is_none()
+        && qf.project_id.is_none()
+        && qf.iteration_id.is_none()
+        && qf.blocked.is_none()
+        && !qf.due_soon
+        && !qf.overdue
+    {
+        return None;
+    }
+    Some(proto::Filter {
+        state: qf.state.clone(),
+        assignee_id: qf.assignee_id.clone(),
+        label_id: qf.label_id.clone(),
+        priority: qf.priority.clone(),
+        project_id: qf.project_id.clone(),
+        iteration_id: qf.iteration_id.clone(),
+        blocked_by: qf.blocked,
+        ..proto::Filter::default()
+    })
+}

@@ -1,3 +1,182 @@
-fn main() {
-    println!("beart TUI - placeholder; see docs/tui.md");
+mod app;
+mod client;
+mod proto;
+mod ui;
+
+use crate::app::App;
+use crate::ui::input::{handle_f_leader, handle_f_state_sub, handle_g_leader, handle_key, InputResult};
+use anyhow::{Context, Result};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+use crossterm::ExecutableCommand;
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+use std::io::stdout;
+use std::time::{Duration, Instant};
+
+fn main() -> Result<()> {
+    let token = std::env::var("BEART_TOKEN").unwrap_or_else(|_| {
+        let config_path = dirs_config_toml();
+        if let Ok(content) = std::fs::read_to_string(&config_path) {
+            if let Some(line) = content.lines().next() {
+                return line.trim().to_string();
+            }
+        }
+        eprintln!("BEART_TOKEN not set and no config found at {}", config_path);
+        std::process::exit(1);
+    });
+
+    let socket_path = std::env::var("BEART_SOCKET_PATH").unwrap_or_else(|_| {
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
+            .unwrap_or_else(|_| "/run/user/1000".to_string());
+        format!("{}/local-tracker/core.sock", runtime_dir)
+    });
+
+    let beart_client = client::connect(&socket_path, &token)
+        .with_context(|| format!("connect to daemon at {}", socket_path))?;
+
+    let _subscription = beart_client.subscribe(None)?;
+
+    enable_raw_mode().context("enable raw mode")?;
+    stdout().execute(EnterAlternateScreen).context("enter alternate screen")?;
+
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))
+        .context("create terminal")?;
+    terminal.clear().context("clear terminal")?;
+
+    let mut app = App::new(beart_client);
+    app.refresh();
+
+    let mut last_tick = Instant::now();
+    let tick_rate = Duration::from_millis(100);
+    let mut g_pending = false;
+    let mut f_pending = false;
+    let mut f_state_pending = false;
+    let result: Result<()> = run_event_loop(
+        &mut terminal,
+        &mut app,
+        &mut g_pending,
+        &mut f_pending,
+        &mut f_state_pending,
+        &mut last_tick,
+        tick_rate,
+    );
+
+    disable_raw_mode().context("disable raw mode")?;
+    stdout().execute(LeaveAlternateScreen).context("leave alternate screen")?;
+    terminal.show_cursor().ok();
+
+    result
+}
+
+fn run_event_loop(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    app: &mut App,
+    g_pending: &mut bool,
+    f_pending: &mut bool,
+    f_state_pending: &mut bool,
+    last_tick: &mut Instant,
+    tick_rate: Duration,
+) -> Result<()> {
+    loop {
+        terminal.draw(|f| {
+            match app.view {
+                app::View::Board => {
+                    let area = f.area();
+                    let top_chunks = ratatui::layout::Layout::default()
+                        .direction(ratatui::layout::Direction::Vertical)
+                        .constraints([ratatui::layout::Constraint::Min(1), ratatui::layout::Constraint::Length(1)])
+                        .split(area);
+                    crate::ui::views::render_board_view(f, top_chunks[0], app);
+                    crate::ui::render_status_bar(f, top_chunks[1], app);
+                    if app.command_palette.open {
+                        crate::ui::render_command_palette(f, area, &app.command_palette);
+                    }
+                }
+                _ => {
+                    crate::ui::render(f, app);
+                }
+            }
+        })?;
+
+        let timeout = tick_rate.saturating_sub(last_tick.elapsed());
+        let has_event = crossterm::event::poll(timeout).unwrap_or(false);
+
+        if has_event {
+            if let Ok(Event::Key(key)) = crossterm::event::read() {
+                if key.kind == KeyEventKind::Press {
+                    if *g_pending {
+                        *g_pending = false;
+                        handle_g_leader(app, key);
+                        continue;
+                    }
+                    if *f_pending {
+                        *f_pending = false;
+                        if handle_f_leader(app, key) {
+                            continue;
+                        }
+                        if handle_f_state_sub(app, key) {
+                            continue;
+                        }
+                        continue;
+                    }
+                    if *f_state_pending {
+                        *f_state_pending = false;
+                        continue;
+                    }
+
+                    if key.code == KeyCode::Char('g') && !app.command_palette.open {
+                        *g_pending = true;
+                        continue;
+                    }
+                    if key.code == KeyCode::Char('f') && !app.command_palette.open {
+                        *f_pending = true;
+                        continue;
+                    }
+                    if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('k') {
+                        app.command_palette.open = !app.command_palette.open;
+                        if app.command_palette.open {
+                            app.command_palette.input = String::new();
+                            app.command_palette.cursor = 0;
+                            app.command_palette.matches = app.command_palette.build_matches();
+                            app.command_palette.selected = 0;
+                        }
+                        continue;
+                    }
+
+                    if handle_key(app, key) == InputResult::Quit {
+                        break;
+                    }
+                }
+            }
+        } else {
+            let _now = Instant::now();
+        }
+
+        while let Ok(notif) = app.client.notif_rx.try_recv() {
+            app.handle_notification(&notif);
+        }
+
+        if last_tick.elapsed() >= tick_rate {
+            *last_tick = Instant::now();
+            app.notifications.retain(|t| t.created_at.elapsed() < Duration::from_secs(5));
+            if let Some((ref _msg, when)) = app.status_message {
+                if when.elapsed() > Duration::from_secs(10) {
+                    app.status_message = None;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn dirs_config_toml() -> String {
+    if let Ok(config_dir) = std::env::var("XDG_CONFIG_HOME") {
+        format!("{}/local-tracker/config.toml", config_dir)
+    } else if let Ok(home) = std::env::var("HOME") {
+        format!("{}/.config/local-tracker/config.toml", home)
+    } else {
+        "/etc/local-tracker/config.toml".to_string()
+    }
 }
