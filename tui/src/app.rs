@@ -44,6 +44,7 @@ pub struct CommandMatch {
     pub action: CommandAction,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum CommandAction {
     SwitchView(View),
@@ -85,7 +86,7 @@ pub struct App {
     pub notifications: Vec<NotificationToast>,
     pub status_message: Option<(String, Instant)>,
     pub search_query: String,
-    pub search_results: Vec<proto::SearchResult>,
+
     pub last_refresh: Instant,
     pub loading: bool,
     pub error_message: Option<String>,
@@ -230,7 +231,7 @@ impl App {
             notifications: Vec::new(),
             status_message: None,
             search_query: String::new(),
-            search_results: Vec::new(),
+
             last_refresh: Instant::now(),
             loading: false,
             error_message: None,
@@ -351,6 +352,7 @@ impl App {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn search_issues(&mut self, query: &str) -> Result<()> {
         self.loading = true;
         let params = proto::SearchIssuesParams {
@@ -368,8 +370,7 @@ impl App {
             .client
             .call_typed(proto::METHOD_SEARCH_ISSUES, Some(params_value))?;
         let search_items = result.items;
-        self.search_results = search_items;
-        self.issues = self.search_results.iter().map(|sr| sr.issue.clone()).collect();
+        self.issues = search_items.iter().map(|sr| sr.issue.clone()).collect();
         self.view = View::Search;
         self.search_query = query.to_string();
         self.loading = false;

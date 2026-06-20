@@ -80,23 +80,7 @@ fn run_event_loop(
 ) -> Result<()> {
     loop {
         terminal.draw(|f| {
-            match app.view {
-                app::View::Board => {
-                    let area = f.area();
-                    let top_chunks = ratatui::layout::Layout::default()
-                        .direction(ratatui::layout::Direction::Vertical)
-                        .constraints([ratatui::layout::Constraint::Min(1), ratatui::layout::Constraint::Length(1)])
-                        .split(area);
-                    crate::ui::views::render_board_view(f, top_chunks[0], app);
-                    crate::ui::render_status_bar(f, top_chunks[1], app);
-                    if app.command_palette.open {
-                        crate::ui::render_command_palette(f, area, &app.command_palette);
-                    }
-                }
-                _ => {
-                    crate::ui::render(f, app);
-                }
-            }
+            crate::ui::render(f, app);
         })?;
 
         let timeout = tick_rate.saturating_sub(last_tick.elapsed());
