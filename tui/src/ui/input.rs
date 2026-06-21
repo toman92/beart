@@ -130,34 +130,53 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char('a') => {
             app.view = View::AllIssues;
-            let _ = app.fetch_all_issues();
+            app.quick_filters = crate::app::QuickFilter::default();
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('p') => {
             app.view = View::Project;
-            let _ = app.fetch_all_issues();
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('i') => {
             app.view = View::Iteration;
-            let _ = app.fetch_all_issues();
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('b') => {
             app.view = View::Board;
-            let _ = app.fetch_all_issues();
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('B') => {
             app.view = View::Backlog;
+            app.quick_filters.state = Some(proto::STATE_BACKLOG.into());
+            app.quick_filters.assignee_id = None;
+            app.quick_filters.blocked = None;
+            app.set_status("View: backlog".into());
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('m') => {
             app.view = View::Mine;
+            app.quick_filters.assignee_id = Some(app.client.actor.id.clone());
+            app.quick_filters.state = None;
+            app.quick_filters.blocked = None;
+            app.set_status(format!(
+                "View: mine ({})",
+                app.actor_display_name(&app.client.actor.id)
+            ));
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('k') => {
             app.view = View::Blocked;
+            app.quick_filters.blocked = Some(true);
+            app.quick_filters.state = None;
+            app.quick_filters.assignee_id = None;
+            app.set_status("View: blocked".into());
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('A') => {
@@ -168,35 +187,59 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
     }
 }
 
-pub fn handle_f_leader(app: &mut App, key: KeyEvent) -> bool {
+pub fn handle_f_leader(app: &mut App, key: KeyEvent, f_state_pending: &mut bool) -> bool {
     match key.code {
         KeyCode::Char('x') => {
             app.quick_filters = crate::app::QuickFilter::default();
             app.set_status("Filters cleared".into());
-            let _ = app.fetch_all_issues();
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('s') => {
-            app.set_status("Filter by state: b=backlog t=todo i=in_progress r=review d=done".into());
+            *f_state_pending = true;
+            app.set_status("Filter state: b=backlog t=todo i=in_progress r=review d=done".into());
             true
         }
         KeyCode::Char('b') => {
             app.quick_filters.blocked = Some(true);
-            let _ = app.fetch_all_issues();
+            app.set_status("Filter: blocked".into());
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('d') => {
+            app.quick_filters.overdue = false;
             app.quick_filters.due_soon = true;
-            let _ = app.fetch_all_issues();
+            app.set_status("Filter: due soon (7 days)".into());
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('D') => {
+            app.quick_filters.due_soon = false;
             app.quick_filters.overdue = true;
-            let _ = app.fetch_all_issues();
+            app.set_status("Filter: overdue".into());
+            app.apply_filter_and_refetch();
             true
         }
         KeyCode::Char('P') => {
-            app.set_status("Filter by project: select from sidebar".into());
+            app.focus = FocusPane::Sidebar;
+            app.set_status("Filter by project: select in sidebar, press Enter".into());
+            true
+        }
+        KeyCode::Char('l') => {
+            app.cycle_label_filter();
+            true
+        }
+        KeyCode::Char('a') => {
+            app.quick_filters.assignee_id = Some(app.client.actor.id.clone());
+            app.set_status(format!(
+                "Filter: assignee {}",
+                app.actor_display_name(&app.client.actor.id)
+            ));
+            app.apply_filter_and_refetch();
+            true
+        }
+        KeyCode::Char('p') => {
+            app.cycle_priority_filter();
             true
         }
         _ => false,
@@ -213,7 +256,8 @@ pub fn handle_f_state_sub(app: &mut App, key: KeyEvent) -> bool {
         _ => return false,
     };
     app.quick_filters.state = Some(state.into());
-    let _ = app.fetch_all_issues();
+    app.set_status(format!("Filter: state {state}"));
+    app.apply_filter_and_refetch();
     true
 }
 

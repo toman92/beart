@@ -101,18 +101,18 @@ fn run_event_loop(
                         handle_g_leader(app, key);
                         continue;
                     }
-                    if *f_pending {
-                        *f_pending = false;
-                        if handle_f_leader(app, key) {
-                            continue;
-                        }
+                    if *f_state_pending {
+                        *f_state_pending = false;
                         if handle_f_state_sub(app, key) {
                             continue;
                         }
                         continue;
                     }
-                    if *f_state_pending {
-                        *f_state_pending = false;
+                    if *f_pending {
+                        *f_pending = false;
+                        if handle_f_leader(app, key, f_state_pending) {
+                            continue;
+                        }
                         continue;
                     }
 
