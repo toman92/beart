@@ -153,6 +153,7 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
             app.quick_filters.assignee_id = None;
             app.quick_filters.blocked = None;
             app.set_status("View: backlog".into());
+            app.focus = FocusPane::IssueList;
             app.apply_filter_and_refetch();
             true
         }
@@ -165,6 +166,7 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
                 "View: mine ({})",
                 app.actor_display_name(&app.client.actor.id)
             ));
+            app.focus = FocusPane::IssueList;
             app.apply_filter_and_refetch();
             true
         }
@@ -174,6 +176,7 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
             app.quick_filters.state = None;
             app.quick_filters.assignee_id = None;
             app.set_status("View: blocked".into());
+            app.focus = FocusPane::IssueList;
             app.apply_filter_and_refetch();
             true
         }

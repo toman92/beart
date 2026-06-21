@@ -23,36 +23,17 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         View::Board => {
             views::render_board_view(frame, main_area, app);
         }
-        View::Backlog | View::Mine | View::Blocked | View::Search | View::Activity => {
+        View::Activity => {
             let main_chunks = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Length(28), Constraint::Min(1)])
                 .split(main_area);
 
             render_sidebar(frame, main_chunks[0], app);
-
-            match app.view {
-                View::Backlog => views::render_backlog_view(frame, main_chunks[1], app),
-                View::Mine => views::render_mine_view(frame, main_chunks[1], app),
-                View::Blocked => views::render_blocked_view(frame, main_chunks[1], app),
-                View::Search => views::render_search_view(frame, main_chunks[1], app),
-                View::Activity => views::render_activity_view(frame, main_chunks[1], app),
-                _ => unreachable!(),
-            }
+            views::render_activity_view(frame, main_chunks[1], app);
         }
         _ => {
-            let main_chunks = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Length(28),
-                    Constraint::Min(30),
-                    Constraint::Min(40),
-                ])
-                .split(main_area);
-
-            render_sidebar(frame, main_chunks[0], app);
-            render_issue_list(frame, main_chunks[1], app);
-            render_detail(frame, main_chunks[2], app);
+            render_three_pane(frame, main_area, app);
         }
     }
 
@@ -64,6 +45,21 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if let Some(ref err) = app.error_message {
         render_error_overlay(frame, area, err);
     }
+}
+
+fn render_three_pane(frame: &mut Frame, main_area: Rect, app: &mut App) {
+    let main_chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(28),
+            Constraint::Min(30),
+            Constraint::Min(40),
+        ])
+        .split(main_area);
+
+    render_sidebar(frame, main_chunks[0], app);
+    render_issue_list(frame, main_chunks[1], app);
+    render_detail(frame, main_chunks[2], app);
 }
 
 fn render_sidebar(frame: &mut Frame, area: Rect, app: &mut App) {
