@@ -66,39 +66,22 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     }
 }
 
-fn sidebar_items(app: &App) -> Vec<(String, String, usize)> {
-    let mut items: Vec<(String, String, usize)> = Vec::new();
-    items.push(("Projects".into(), String::new(), app.projects.len()));
-    for p in &app.projects {
-        items.push((format!("  {}", p.identifier), p.id.clone(), 0));
-    }
-    items.push(("Iterations".into(), String::new(), app.iterations.len()));
-    for i in &app.iterations {
-        items.push((format!("  {}", i.name), i.id.clone(), 0));
-    }
-    items.push(("Labels".into(), String::new(), app.labels.len()));
-    for l in &app.labels {
-        items.push((format!("  {}", l.name), l.id.clone(), 0));
-    }
-    items
-}
-
 fn render_sidebar(frame: &mut Frame, area: Rect, app: &mut App) {
-    let items = sidebar_items(app);
+    let items = app.sidebar_entries();
     let list_items: Vec<ListItem> = items
         .iter()
         .enumerate()
-        .map(|(i, (label, _id, count))| {
-            let is_header = !label.starts_with("  ");
+        .map(|(i, entry)| {
+            let is_header = entry.kind == crate::app::SidebarEntryKind::Header;
             let content = if is_header {
-                let count_str = if *count > 0 {
-                    format!(" ({})", count)
+                let count_str = if entry.header_count > 0 {
+                    format!(" ({})", entry.header_count)
                 } else {
                     String::new()
                 };
-                format!("{}{}", label, count_str)
+                format!("{}{}", entry.label, count_str)
             } else {
-                label.clone()
+                entry.label.clone()
             };
             let style = if app.sidebar_selected == i && app.focus == FocusPane::Sidebar {
                 Style::default().bg(Color::DarkGray).fg(Color::White)
@@ -488,11 +471,11 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         View::Activity => "Activity",
     };
 
-    let mut status_text = format!(
-        " {} · {} issues | [n]ew [s]tate [/]search [r]efresh [q]uit",
-        view_name,
-        app.issues.len()
-    );
+    let mut status_text = format!(" {} · {} issues", view_name, app.issues.len());
+    if let Some(filter) = app.format_active_filters() {
+        status_text = format!(" {} · {}", filter, status_text);
+    }
+    status_text.push_str(" | [n]ew [s]tate [/]search [r]efresh [q]uit");
 
     if let Some((ref msg, _when)) = app.status_message {
         status_text = format!(" {} | {}", msg, status_text);
