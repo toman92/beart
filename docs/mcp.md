@@ -133,6 +133,21 @@ Built-in defenses (daemon layer):
 Install rule: **`beart-mcp` must be the compiled Go binary** on PATH or an absolute path.
 Do not wrap it in shell scripts (breaks upgrades, stale processes, and error handling).
 
+#### Multiple beart-mcp processes
+
+Each **MCP host** (Cursor, Kilo Code, Claude Desktop, etc.) spawns its **own** `beart-mcp`
+subprocess with a dedicated stdio pipe. Two processes usually means two hosts — not a leak.
+
+```bash
+beart doctor   # lists each pid and parent host command
+pgrep -a beart-mcp
+```
+
+If you only use one host, disable the Beart MCP server in the others (e.g. Kilo **and** Cursor
+both configured). True orphans (parent pid 1) should exit when stdin closes; file an issue if not.
+
+When a host restarts MCP it sends **SIGTERM**; `beart-mcp` closes stdin and exits cleanly.
+
 #### Upgrading beart-mcp
 
 After `go build` or package install, **restart the MCP server in your host** (Cursor: toggle
@@ -155,6 +170,7 @@ Optional: set `BEART_MCP_LOG=/path/to/log` in the host env block. Logs go to std
 | `invalid JSON-RPC request` | Bad stdin frame skipped; session continues (post BRT-71) |
 | `unknown method: ping` | **Stale binary** — rebuild and restart MCP in the host |
 | `starting beart-mcp server version=` | Confirms which binary/pid is running; check after upgrades |
+| `received SIGTERM, shutting down` | Host restarted MCP; process exited cleanly |
 | `daemon connect attempt` | Daemon was down at tool call; retries in progress |
 | `tool … business_error` | Daemon rejected the call (validation, version conflict, etc.) — not a disconnect |
 

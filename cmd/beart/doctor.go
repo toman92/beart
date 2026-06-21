@@ -181,6 +181,8 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 		}
 	}
 
+	checks = append(checks, doctorMCPProcessCheck())
+
 	_ = filepath.Clean(socketPath)
 	return checks
 }
