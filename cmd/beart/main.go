@@ -1548,7 +1548,7 @@ func handleSearch(args []string, jsonOut bool) {
 
 func handleActivity(args []string, jsonOut bool) {
 	if len(args) == 0 || args[0] != "list" {
-		fmt.Fprintln(os.Stderr, "usage: beart activity list [--issue <id-or-key>]")
+		fmt.Fprintln(os.Stderr, "usage: beart activity list [--issue <id-or-key>] [--limit N] [--cursor ID]")
 		os.Exit(2)
 	}
 	handleActivityList(args[1:], jsonOut)
@@ -1557,6 +1557,8 @@ func handleActivity(args []string, jsonOut bool) {
 func handleActivityList(args []string, jsonOut bool) {
 	fs := flag.NewFlagSet("activity list", flag.ContinueOnError)
 	issueID := fs.String("issue", "", "filter by issue ID or key")
+	limit := fs.Int("limit", 50, "max results (default 50, max 200)")
+	cursor := fs.String("cursor", "", "pagination cursor (activity ID)")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -1572,7 +1574,12 @@ func handleActivityList(args []string, jsonOut bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	params := proto.AuditListActivitiesParams{}
+	params := proto.AuditListActivitiesParams{
+		PageRequest: proto.PageRequest{
+			Limit:  *limit,
+			Cursor: *cursor,
+		},
+	}
 	if *issueID != "" {
 		params.IssueID = *issueID
 	}

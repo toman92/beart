@@ -106,6 +106,8 @@ pub struct App {
     pub sidebar_list_state: ListState,
     pub activity_selected: usize,
     pub activity_list_state: ListState,
+    pub activity_next_cursor: Option<String>,
+    pub activity_loading: bool,
     pub detail_issue: Option<proto::IssueGetResult>,
     pub detail_activities: Vec<proto::Activity>,
     pub detail_comments: Vec<proto::IssueComment>,
@@ -271,6 +273,8 @@ impl App {
             sidebar_list_state: ListState::default(),
             activity_selected: 0,
             activity_list_state: ListState::default(),
+            activity_next_cursor: None,
+            activity_loading: false,
             detail_issue: None,
             detail_activities: Vec::new(),
             detail_comments: Vec::new(),
@@ -362,37 +366,150 @@ impl App {
         Ok(())
     }
 
-    pub fn fetch_global_activities(&mut self) -> Result<()> {
+    pub fn fetch_global_activities(&mut self, reset: bool) -> Result<usize> {
+        if !reset && self.activity_next_cursor.is_none() {
+            return Ok(0);
+        }
+        if self.activity_loading {
+            return Ok(0);
+        }
+        self.activity_loading = true;
+
+        let cursor = if reset {
+            None
+        } else {
+            self.activity_next_cursor.clone()
+        };
+
+        const PAGE_SIZE: i32 = 50;
         let params = proto::AuditListActivitiesParams {
             issue_id: None,
             page: proto::PageRequest {
-                limit: 100,
-                cursor: None,
-                sort: Some("created_at".into()),
-                order: Some("desc".into()),
+                limit: PAGE_SIZE,
+                cursor,
+                sort: None,
+                order: None,
                 filter: None,
             },
         };
         let params_value = serde_json::to_value(params)?;
-        let result: proto::PageResponse<proto::Activity> = self
+        let result: proto::PageResponse<proto::Activity> = match self
             .client
-            .call_typed(proto::METHOD_AUDIT_LIST_ACTIVITIES, Some(params_value))?;
-        self.detail_activities = result.items;
+            .call_typed(proto::METHOD_AUDIT_LIST_ACTIVITIES, Some(params_value))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.activity_loading = false;
+                return Err(e);
+            }
+        };
+
+        let fetched = result.items.len();
+        if reset {
+            self.detail_activities = result.items;
+            self.activity_selected = 0;
+        } else {
+            self.detail_activities.extend(result.items);
+        }
+
+        self.activity_next_cursor = if result.next_cursor.is_empty() {
+            None
+        } else {
+            Some(result.next_cursor)
+        };
+
         if self.activity_selected >= self.detail_activities.len() {
             self.activity_selected = self.detail_activities.len().saturating_sub(1);
         }
-        Ok(())
+        if !reset {
+            // Preserve list offset when appending; load_more_activities sets offset for new pages.
+        } else {
+            self.activity_list_state = ListState::default().with_selected(Some(self.activity_selected));
+        }
+
+        self.activity_loading = false;
+        Ok(fetched)
+    }
+
+    pub fn has_more_activities(&self) -> bool {
+        self.activity_next_cursor.is_some()
+    }
+
+    pub fn load_more_activities(&mut self) -> bool {
+        let prev_len = self.detail_activities.len();
+        match self.fetch_global_activities(false) {
+            Ok(0) => false,
+            Ok(n) => {
+                if self.detail_activities.len() > prev_len {
+                    // Land on the first row of the new page with it at the top of the viewport.
+                    self.activity_selected = prev_len;
+                    self.activity_list_state = ListState::default()
+                        .with_offset(prev_len)
+                        .with_selected(Some(prev_len));
+                }
+                let more = if self.has_more_activities() {
+                    " (more available — ] or j at end)"
+                } else {
+                    ""
+                };
+                self.set_status(format!(
+                    "Loaded {n} more — {} events total{more}",
+                    self.detail_activities.len()
+                ));
+                true
+            }
+            Err(e) => {
+                self.handle_client_error("load activity feed", e);
+                false
+            }
+        }
+    }
+
+    pub fn activity_scroll_down(&mut self) {
+        let at_bottom = self.activity_selected + 1 >= self.detail_activities.len();
+        if at_bottom && self.has_more_activities() {
+            self.load_more_activities();
+            return;
+        }
+        self.activity_selected = self
+            .activity_selected
+            .saturating_add(1)
+            .min(self.detail_activities.len().saturating_sub(1));
+        self.activity_list_state.select(Some(self.activity_selected));
+    }
+
+    pub fn activity_feed_title(&self) -> String {
+        let mut title = format!(
+            " Activity Feed (global, {} loaded",
+            self.detail_activities.len()
+        );
+        if self.has_more_activities() {
+            title.push('+');
+        }
+        if self.activity_loading {
+            title.push_str(", loading…");
+        }
+        title.push_str(") ");
+        title
     }
 
     pub fn enter_activity_view(&mut self) {
         self.view = View::Activity;
         self.focus = FocusPane::Detail;
         self.activity_selected = 0;
-        match self.fetch_global_activities() {
-            Ok(()) => self.set_status(format!(
-                "Activity feed (global) — {} events · j/k scroll",
-                self.detail_activities.len()
-            )),
+        self.activity_next_cursor = None;
+        match self.fetch_global_activities(true) {
+            Ok(_) => {
+                let more = if self.has_more_activities() {
+                    " · ] load more"
+                } else {
+                    ""
+                };
+                self.set_status(format!(
+                    "Activity feed (global) — {} events · j/k scroll{more}",
+                    self.detail_activities.len()
+                ));
+            }
             Err(e) => self.handle_client_error("load activity feed", e),
         }
     }
@@ -538,7 +655,7 @@ impl App {
             self.handle_client_error("load labels", e);
         }
         if self.view == View::Activity {
-            if let Err(e) = self.fetch_global_activities() {
+            if let Err(e) = self.fetch_global_activities(true) {
                 self.handle_client_error("refresh activity feed", e);
             }
         } else if let Some(detail) = &self.detail_issue {
@@ -951,6 +1068,16 @@ impl App {
             self.connection_lost = true;
             self.set_status(format!(
                 "Connection lost during {op} — press r to reconnect"
+            ));
+        } else if let Some(client_err) = err.downcast_ref::<crate::client::ClientError>() {
+            let detail = client_err
+                .data
+                .as_ref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default();
+            self.set_status(format!(
+                "{op} failed: client error {}: {}{detail}",
+                client_err.code, client_err.message
             ));
         } else {
             self.set_status(format!("{op} failed: {err}"));

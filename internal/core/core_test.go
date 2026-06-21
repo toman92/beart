@@ -568,3 +568,40 @@ func newTestActor(t *testing.T, db *sql.DB) string {
 	}
 	return id
 }
+
+func TestListActivitiesNullPrevHash(t *testing.T) {
+	db := newTestDB(t)
+	store := NewStore()
+	actorID := newTestActor(t, db.Writer)
+	now := NowMS()
+
+	// Push chain_genesis (NULL prev_hash) off page 1.
+	for i := 0; i < 55; i++ {
+		id := NewUUIDv7()
+		_, err := db.Writer.Exec(
+			`INSERT INTO activities (id, issue_id, actor_id, scope, event_type, field_changed, created_at, prev_hash, current_hash)
+			 VALUES (?, NULL, ?, 'system', 'create_label', '', ?, 'prev', 'hash')`,
+			id, actorID, timeAdd(now, i+1),
+		)
+		if err != nil {
+			t.Fatalf("insert activity %d: %v", i, err)
+		}
+	}
+
+	page1, err := store.ListActivities(db.Writer, "", 50, "")
+	if err != nil {
+		t.Fatalf("page1: %v", err)
+	}
+	if len(page1) < 51 {
+		t.Fatalf("page1 len=%d, want limit+1", len(page1))
+	}
+	cursor := page1[49].ID
+
+	page2, err := store.ListActivities(db.Writer, "", 50, cursor)
+	if err != nil {
+		t.Fatalf("page2 (includes genesis NULL prev_hash): %v", err)
+	}
+	if len(page2) == 0 {
+		t.Fatal("page2 empty")
+	}
+}

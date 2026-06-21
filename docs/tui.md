@@ -107,6 +107,8 @@ free.
 | Search results | `g/` | last FTS5 results |
 | Activity | `gA` | global audit feed (all issues + system events) |
 
+In **Activity** view the detail pane lists the global feed with **cursor pagination** (50 events per page). Keys: `j`/`k` scroll; `]` or `j` at the last loaded row fetches the next page (selection lands on the first new row at the top of the viewport). Title shows `N loaded+` when more history exists; `r` refreshes from the newest events.
+
 The **Board** view groups issues into horizontal panes by state; move issues across
 panes with `h`/`l` or drag-like key commands (`>`/`<` to advance/regress state).
 
