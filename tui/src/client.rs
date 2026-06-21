@@ -63,20 +63,19 @@ pub fn connect(socket_path: &str, token: &str) -> Result<Client> {
         Arc::new(Mutex::new(HashMap::new()));
     let (notif_tx, notif_rx) = mpsc::channel();
 
-    let (actor, protocol_version, server_info) = handshake(
-        &write_stream,
-        &pending,
-        &notif_tx,
-        reader.try_clone().context("clone for handshake")?,
-        token,
-    )?;
-
     let read_stream = reader;
     let pending_clone = pending.clone();
     let notif_tx_clone = notif_tx.clone();
     let read_handle = thread::spawn(move || {
         read_loop(read_stream, &pending_clone, &notif_tx_clone);
     });
+
+    let (actor, protocol_version, server_info) = handshake(
+        &write_stream,
+        &pending,
+        &notif_tx,
+        token,
+    )?;
 
     Ok(Client {
         write_stream,
@@ -94,7 +93,6 @@ fn handshake(
     write_stream: &Arc<Mutex<UnixStream>>,
     pending: &Arc<Mutex<HashMap<String, Sender<ResponseEnvelope>>>>,
     _notif_tx: &Sender<NotificationEnvelope>,
-    _read_stream: UnixStream,
     token: &str,
 ) -> Result<(proto::Actor, i32, proto::ServerInfo)> {
     let params = proto::SessionHelloParams {
@@ -307,6 +305,9 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        if let Ok(guard) = self.write_stream.lock() {
+            let _ = guard.shutdown(std::net::Shutdown::Both);
+        }
         if let Some(handle) = self.read_handle.take() {
             let _ = handle.join();
         }

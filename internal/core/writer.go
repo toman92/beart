@@ -435,6 +435,8 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID str
 		if parent.ProjectID != p.ProjectID {
 			return nil, proto.ErrValidation("parent_id", "parent must belong to the same project")
 		}
+		resolvedParentID := parent.ID
+		p.ParentID = &resolvedParentID
 		depth, err := w.rollup.CheckNestingDepth(tx, *p.ParentID)
 		if err != nil {
 			return nil, proto.ErrInternal(err.Error())

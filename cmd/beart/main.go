@@ -92,6 +92,11 @@ func extractFlags(allArgs []string) (jsonOut bool, args []string) {
 func printUsage() {
 	fmt.Println(`Usage: beart [--json] <command> [args...]
 
+Global Flags:
+  --json                        Output JSON instead of human-readable text
+  --version, -v                 Print version
+  --help, -h                    Print help and usage information
+
 Management:
   init [--systemd] [--force]    First-run bootstrap
   daemon                        Run daemon in foreground (delegates to beartd)
@@ -124,6 +129,8 @@ Project CRUD:
   project create --name "..." --identifier XX
   project list
   project get <id-or-identifier>
+  project update <id> [--name ...] [--description ...]
+  project delete <id>
 
 Label CRUD:
   label create --project <id> --name "..." [--color #hex]
@@ -1100,7 +1107,7 @@ func handleIssueDelete(args []string, jsonOut bool) {
 
 func handleProject(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart project create|list|get")
+		fmt.Fprintln(os.Stderr, "usage: beart project create|list|get|update|delete")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -1110,6 +1117,10 @@ func handleProject(args []string, jsonOut bool) {
 		handleProjectList(args[1:], jsonOut)
 	case "get":
 		handleProjectGet(args[1:], jsonOut)
+	case "update":
+		handleProjectUpdate(args[1:], jsonOut)
+	case "delete":
+		handleProjectDelete(args[1:], jsonOut)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown project subcommand: %s\n", args[0])
 		os.Exit(2)
@@ -1217,6 +1228,85 @@ func handleProjectGet(args []string, jsonOut bool) {
 		"Name":       result.Name,
 		"Identifier": result.Identifier,
 	})
+}
+
+func handleProjectUpdate(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("project update", flag.ContinueOnError)
+	name := fs.String("name", "", "new project name")
+	description := fs.String("description", "", "new description")
+	autoCompleteParent := fs.String("auto-complete-parent", "", "new auto complete parent state")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	id := fs.Arg(0)
+	if id == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart project update <id> [--name \"...\"] [--description \"...\"] [--auto-complete-parent \"...\"]")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	params := proto.ProjectUpdateParams{
+		ProjectID: id,
+	}
+	if *name != "" {
+		params.Name = name
+	}
+	if *description != "" {
+		params.Description = description
+	}
+	if *autoCompleteParent != "" {
+		params.AutoCompleteParent = autoCompleteParent
+	}
+
+	var result proto.Project
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodProjectUpdate, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("Project %s updated.\n", result.ID)
+}
+
+func handleProjectDelete(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart project delete <id>")
+		os.Exit(2)
+	}
+	id := args[0]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodProjectDelete, proto.ProjectDeleteParams{ProjectID: id}, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(map[string]string{"status": "deleted", "id": id})
+		return
+	}
+	fmt.Printf("Project %s deleted.\n", id)
 }
 
 func handleLabel(args []string, jsonOut bool) {

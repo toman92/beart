@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/proto"
@@ -30,6 +33,12 @@ func RegisterTools(s *Server) {
 		listIterationsTool(),
 		createIterationTool(),
 		listActivitiesTool(),
+		createLabelTool(),
+		deleteLabelTool(),
+		deleteProjectTool(),
+		deleteIssueTool(),
+		deleteIterationTool(),
+		deleteCommentTool(),
 	}
 	for _, t := range tools {
 		s.tools[t.Definition.Name] = t
@@ -69,10 +78,15 @@ func intArg(args map[string]any, key string) int {
 }
 
 func toolResultFromAny(label string, v any) *ToolResult {
+	text := label
+	if b, err := json.MarshalIndent(v, "", "  "); err == nil {
+		text += "\n" + string(b)
+	} else {
+		text += "\n(error marshaling JSON)"
+	}
 	return &ToolResult{
 		Content: []ContentBlock{
-			{Type: "text", Text: label},
-			{Type: "application/json", JSON: v},
+			{Type: "text", Text: text},
 		},
 	}
 }
@@ -88,11 +102,23 @@ func textResult(text string) *ToolResult {
 func callDaemon(ctx context.Context, cl *client.Client, method string, params any, result any) *ToolResult {
 	err := cl.Call(ctx, method, params, result)
 	if err != nil {
+		if err == io.EOF || err.Error() == "connection is shut down" || err.Error() == "client is closing" {
+			// If the daemon connection is dead, exit so the MCP host respawns us
+			os.Exit(1)
+		}
+
 		tr := mapDaemonError(method, err)
 		if tr != nil {
 			return tr
 		}
-		return nil
+		// If mapDaemonError returns nil, it was a system/network error (or internal)
+		// We must not swallow it.
+		return &ToolResult{
+			Content: []ContentBlock{
+				{Type: "text", Text: fmt.Sprintf("System Error: %v", err)},
+			},
+			IsError: true,
+		}
 	}
 	return nil
 }
@@ -872,6 +898,173 @@ func listActivitiesTool() *RegisteredTool {
 				label += ", more results available"
 			}
 			return toolResultFromAny(label, pageResult)
+		},
+	}
+}
+
+func createLabelTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "create_label",
+			Description: "Create a label in a project",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":      map[string]any{"type": "string", "description": "Project UUID"},
+					"name":            map[string]any{"type": "string", "description": "Label name"},
+					"color":           map[string]any{"type": "string", "description": "Label color (hex)"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
+				},
+				"required": []string{"project_id", "name", "color"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.LabelCreateParams{
+				ProjectID:      stringArg(args, "project_id"),
+				Name:           stringArg(args, "name"),
+				Color:          stringArg(args, "color"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			result := &proto.Label{}
+			if tr := callDaemon(ctx, cl, proto.MethodLabelCreate, params, result); tr != nil {
+				return tr
+			}
+			return toolResultFromAny(fmt.Sprintf("Created label %s", result.Name), result)
+		},
+	}
+}
+
+func deleteLabelTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "delete_label",
+			Description: "Delete a label",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"label_id":        map[string]any{"type": "string", "description": "Label UUID"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
+				},
+				"required": []string{"label_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.LabelDeleteParams{
+				LabelID:        stringArg(args, "label_id"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			if tr := callDaemon(ctx, cl, proto.MethodLabelDelete, params, nil); tr != nil {
+				return tr
+			}
+			return textResult(fmt.Sprintf("Deleted label %s", params.LabelID))
+		},
+	}
+}
+
+func deleteProjectTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "delete_project",
+			Description: "Delete a project",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":      map[string]any{"type": "string", "description": "Project UUID"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
+				},
+				"required": []string{"project_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.ProjectDeleteParams{
+				ProjectID:      stringArg(args, "project_id"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			if tr := callDaemon(ctx, cl, proto.MethodProjectDelete, params, nil); tr != nil {
+				return tr
+			}
+			return textResult(fmt.Sprintf("Deleted project %s", params.ProjectID))
+		},
+	}
+}
+
+func deleteIssueTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "delete_issue",
+			Description: "Delete an issue",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue_id":        map[string]any{"type": "string", "description": "Issue UUID"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
+				},
+				"required": []string{"issue_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IssueDeleteParams{
+				IssueID:        stringArg(args, "issue_id"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			if tr := callDaemon(ctx, cl, proto.MethodIssueDelete, params, nil); tr != nil {
+				return tr
+			}
+			return textResult(fmt.Sprintf("Deleted issue %s", params.IssueID))
+		},
+	}
+}
+
+func deleteIterationTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "delete_iteration",
+			Description: "Delete an iteration",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"iteration_id":    map[string]any{"type": "string", "description": "Iteration UUID"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
+				},
+				"required": []string{"iteration_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.IterationDeleteParams{
+				IterationID:    stringArg(args, "iteration_id"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			if tr := callDaemon(ctx, cl, proto.MethodIterationDelete, params, nil); tr != nil {
+				return tr
+			}
+			return textResult(fmt.Sprintf("Deleted iteration %s", params.IterationID))
+		},
+	}
+}
+
+func deleteCommentTool() *RegisteredTool {
+	return &RegisteredTool{
+		Definition: ToolDefinition{
+			Name:        "delete_comment",
+			Description: "Delete a comment",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"comment_id":      map[string]any{"type": "string", "description": "Comment UUID"},
+					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
+				},
+				"required": []string{"comment_id"},
+			},
+		},
+		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+			params := proto.CommentDeleteParams{
+				CommentID:      stringArg(args, "comment_id"),
+				IdempotencyKey: stringArg(args, "idempotency_key"),
+			}
+			if tr := callDaemon(ctx, cl, proto.MethodCommentDelete, params, nil); tr != nil {
+				return tr
+			}
+			return textResult(fmt.Sprintf("Deleted comment %s", params.CommentID))
 		},
 	}
 }

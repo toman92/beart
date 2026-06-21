@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/toman92/beart/internal/client"
@@ -13,11 +15,13 @@ import (
 )
 
 type Server struct {
-	transport *Transport
-	client    *client.Client
-	tools     map[string]*RegisteredTool
-	resources *ResourcesHandler
-	ready     bool
+	transport  *Transport
+	client     *client.Client
+	tools      map[string]*RegisteredTool
+	resources  *ResourcesHandler
+	ready      bool
+	token      string
+	socketPath string
 }
 
 func NewServer() *Server {
@@ -44,11 +48,12 @@ func (s *Server) Run() error {
 		socketPath = runtimeDir + "/local-tracker/core.sock"
 	}
 
-	cl, err := client.NewClient(socketPath, token)
-	if err != nil {
-		return fmt.Errorf("connect to daemon: %w", err)
+	s.token = token
+	s.socketPath = socketPath
+
+	if err := s.connect(); err != nil {
+		return err
 	}
-	s.client = cl
 
 	RegisterTools(s)
 	s.resources = NewResourcesHandler(s)
@@ -169,6 +174,52 @@ func (s *Server) handleToolsCall(ctx context.Context, req *proto.Request) error 
 	}
 
 	return s.transport.WriteResult(req.ID, result)
+}
+
+func (s *Server) connect() error {
+	cl, err := client.NewClient(s.socketPath, s.token)
+	if err != nil {
+		s.transport.Log("failed to connect to daemon, attempting fallback spawn: %v", err)
+		
+		// Attempt to find the beartd executable. Try the directory where beart-mcp is located first.
+		exePath, _ := os.Executable()
+		beartdPath := "beartd"
+		if exePath != "" {
+			candidate := filepath.Join(filepath.Dir(exePath), "beartd")
+			if _, err := os.Stat(candidate); err == nil {
+				beartdPath = candidate
+			}
+		}
+
+		cmd := exec.Command(beartdPath, "daemon")
+		// Prevent the daemon from dying when beart-mcp exits or detaches by ignoring stdin
+		cmd.Stdin = nil
+		cmd.Stdout = nil
+		cmd.Stderr = nil
+		
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("connect to daemon failed, and fallback spawn failed: %w", err)
+		}
+		
+		s.transport.Log("spawned fallback daemon (pid %d), waiting for socket", cmd.Process.Pid)
+
+		// Wait up to 2 seconds for the daemon to create the socket
+		connected := false
+		for i := 0; i < 20; i++ {
+			time.Sleep(100 * time.Millisecond)
+			cl, err = client.NewClient(s.socketPath, s.token)
+			if err == nil {
+				connected = true
+				break
+			}
+		}
+		
+		if !connected {
+			return fmt.Errorf("fallback spawn succeeded, but connect still failed: %w", err)
+		}
+	}
+	s.client = cl
+	return nil
 }
 
 func (s *Server) handleResourcesList(ctx context.Context, req *proto.Request) error {
