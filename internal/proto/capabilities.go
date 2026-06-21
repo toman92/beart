@@ -3,8 +3,8 @@ package proto
 import "strings"
 
 type CapabilitySet struct {
-	Allow []string `json:"allow"`
-	Deny  []string `json:"deny"`
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
 }
 
 func AllCapabilities() CapabilitySet {

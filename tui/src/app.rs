@@ -45,10 +45,11 @@ pub struct CommandMatch {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandAction {
     SwitchView(View),
     JumpIssue(String),
+    Search(String),
     Help,
     Quit,
     Refresh,
@@ -156,10 +157,18 @@ impl CommandPalette {
         }
 
         let lower = self.input.to_lowercase();
-        all_commands
+        let mut filtered: Vec<CommandMatch> = all_commands
             .into_iter()
             .filter(|m| m.label.to_lowercase().contains(&lower))
-            .collect()
+            .collect();
+
+        if !self.input.is_empty() {
+            filtered.push(CommandMatch {
+                label: format!("Search: {}", self.input),
+                action: CommandAction::Search(self.input.clone()),
+            });
+        }
+        filtered
     }
 
     pub fn insert_char(&mut self, c: char) {
@@ -253,7 +262,7 @@ impl App {
             page: proto::PageRequest {
                 limit: 100,
                 cursor: None,
-                sort: Some("updated_at".into()),
+                sort: Some("created_at".into()),
                 order: Some("desc".into()),
                 filter,
             },

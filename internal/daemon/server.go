@@ -30,6 +30,7 @@ type Daemon struct {
 	handler       *core.CoreHandler
 	server        *ipc.Server
 	backupManager *BackupManager
+	pidLock       *PIDLock
 	startedAt     time.Time
 	readOnly      bool
 	chainStatus   string
@@ -43,26 +44,43 @@ func NewDaemon(cfgPath string) (*Daemon, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 
+	// Acquire exclusive PID lock before doing anything else.
+	// This guarantees only one daemon instance can ever run.
+	dataDir := ResolveDataDir(cfg.Daemon.DataDir)
+	if err := EnsureDirs(dataDir, filepath.Dir(ResolveSocketPath(cfg.Daemon.SocketPath))); err != nil {
+		return nil, fmt.Errorf("ensure dirs: %w", err)
+	}
+
+	pidLock, err := AcquirePIDLock(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("single instance check: %w", err)
+	}
+
 	d := &Daemon{
 		cfg:       cfg,
 		secrets:   secrets,
+		pidLock:   pidLock,
 		startedAt: time.Now(),
 		chainStatus: "ok",
 	}
 
 	if err := d.initDB(); err != nil {
+		pidLock.Release()
 		return nil, fmt.Errorf("init db: %w", err)
 	}
 
 	if err := d.verifyChain(); err != nil {
+		pidLock.Release()
 		return nil, fmt.Errorf("chain verify: %w", err)
 	}
 
 	if err := d.initServices(); err != nil {
+		pidLock.Release()
 		return nil, fmt.Errorf("init services: %w", err)
 	}
 
 	if err := d.startIPCServer(); err != nil {
+		pidLock.Release()
 		return nil, fmt.Errorf("start ipc: %w", err)
 	}
 
@@ -73,9 +91,6 @@ func NewDaemon(cfgPath string) (*Daemon, error) {
 
 func (d *Daemon) initDB() error {
 	dataDir := ResolveDataDir(d.cfg.Daemon.DataDir)
-	if err := EnsureDirs(dataDir, filepath.Dir(ResolveSocketPath(d.cfg.Daemon.SocketPath))); err != nil {
-		return err
-	}
 
 	dbPath := filepath.Join(dataDir, "data.db")
 	db, err := core.OpenDB(dbPath, 4)
@@ -193,6 +208,12 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	if d.db != nil {
 		d.db.Close()
 	}
+
+	// Release PID lock last so no other daemon can start until we're fully shut down.
+	if d.pidLock != nil {
+		d.pidLock.Release()
+	}
+
 	slog.Info("daemon_stopped")
 	return nil
 }

@@ -33,6 +33,12 @@ func TestRegisterTools_AllTools(t *testing.T) {
 		"list_iterations",
 		"create_iteration",
 		"list_activities",
+		"create_label",
+		"delete_label",
+		"delete_project",
+		"delete_issue",
+		"delete_iteration",
+		"delete_comment",
 	}
 
 	if len(s.tools) != len(expectedTools) {
@@ -140,6 +146,30 @@ func TestToolSchemas_RequiredFields(t *testing.T) {
 			name:          "get_project",
 			required:      []string{"project_id"},
 		},
+		{
+			name:          "create_label",
+			required:      []string{"project_id", "name", "color"},
+		},
+		{
+			name:          "delete_label",
+			required:      []string{"label_id"},
+		},
+		{
+			name:          "delete_project",
+			required:      []string{"project_id"},
+		},
+		{
+			name:          "delete_issue",
+			required:      []string{"issue_id"},
+		},
+		{
+			name:          "delete_iteration",
+			required:      []string{"iteration_id"},
+		},
+		{
+			name:          "delete_comment",
+			required:      []string{"comment_id"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -239,31 +269,11 @@ func TestErrorMapping_BusinessErrorsToIsError(t *testing.T) {
 			if !result.IsError {
 				t.Error("expected IsError=true")
 			}
-			if len(result.Content) != 2 {
-				t.Fatalf("expected 2 content blocks, got %d", len(result.Content))
+			if len(result.Content) != 1 {
+				t.Fatalf("expected 1 content block, got %d", len(result.Content))
 			}
 			if result.Content[0].Type != "text" {
 				t.Errorf("first block should be text, got %s", result.Content[0].Type)
-			}
-			if result.Content[1].Type != "application/json" {
-				t.Errorf("second block should be application/json, got %s", result.Content[1].Type)
-			}
-
-			jsonBlock, ok := result.Content[1].JSON.(map[string]any)
-			if !ok {
-				t.Fatal("JSON content should be a map")
-			}
-			code, _ := jsonBlock["code"].(int)
-			if code != tt.code {
-				t.Errorf("expected code %d, got %d", tt.code, code)
-			}
-			name, _ := jsonBlock["name"].(string)
-			if name == "" {
-				t.Error("expected non-empty error name")
-			}
-			msg, _ := jsonBlock["message"].(string)
-			if msg != tt.message {
-				t.Errorf("expected message %q, got %q", tt.message, msg)
 			}
 		})
 	}
@@ -403,14 +413,11 @@ func TestToolResultContentWithJSON(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected non-nil result")
 	}
-	if len(result.Content) != 2 {
-		t.Fatalf("expected 2 content blocks, got %d", len(result.Content))
+	if len(result.Content) != 1 {
+		t.Fatalf("expected 1 content block, got %d", len(result.Content))
 	}
 	if result.Content[0].Type != "text" {
 		t.Errorf("first block should be text, got %s", result.Content[0].Type)
-	}
-	if result.Content[1].Type != "application/json" {
-		t.Errorf("second block should be application/json, got %s", result.Content[1].Type)
 	}
 	if result.Content[0].Text != "test label" {
 		t.Errorf("expected 'test label', got %q", result.Content[0].Text)
@@ -421,14 +428,6 @@ func TestContentBlockTypes(t *testing.T) {
 	textBlock := ContentBlock{Type: "text", Text: "hello"}
 	if textBlock.Type != "text" || textBlock.Text != "hello" {
 		t.Error("text block fields incorrect")
-	}
-
-	jsonBlock := ContentBlock{Type: "application/json", JSON: map[string]int{"x": 1}}
-	if jsonBlock.Type != "application/json" {
-		t.Error("json block type incorrect")
-	}
-	if jsonBlock.JSON == nil {
-		t.Error("json block data is nil")
 	}
 }
 
@@ -512,8 +511,8 @@ func TestListToolsResult(t *testing.T) {
 	}
 
 	result := ListToolsResult{Tools: tools}
-	if len(result.Tools) != 20 {
-		t.Errorf("expected 20 tools, got %d", len(result.Tools))
+	if len(result.Tools) != 26 {
+		t.Errorf("expected 26 tools, got %d", len(result.Tools))
 	}
 }
 

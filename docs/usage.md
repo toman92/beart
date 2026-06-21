@@ -111,6 +111,7 @@ The `beart` CLI is the primary interface for scripting, automation, and quick op
 ```
 --json    Output JSON instead of human-readable text
 --version Print version
+--help, -h Print help and usage information
 ```
 
 ### Projects

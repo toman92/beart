@@ -83,15 +83,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             app.set_status("Refreshed".into());
         }
         KeyCode::Char('n') => {
-            app.command_palette.open = true;
-            app.command_palette.input = "new ".into();
-            app.command_palette.cursor = 4;
-            app.command_palette.matches = app.command_palette.build_matches();
-            app.command_palette.selected = 0;
+            app.set_status("To create an issue, use the CLI: beart issue create".into());
         }
         KeyCode::Char('s') => {
             if let Some(issue) = app.issues.get(app.selected_issue_idx).cloned() {
-                cycle_state(app, &issue);
+                cycle_state(app, &issue, false);
+            }
+        }
+        KeyCode::Char('S') => {
+            if let Some(issue) = app.issues.get(app.selected_issue_idx).cloned() {
+                cycle_state(app, &issue, true);
             }
         }
         KeyCode::Char('/') => {
@@ -233,7 +234,13 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
                     }
                     CommandAction::Quit => return InputResult::Quit,
                     CommandAction::JumpIssue(_issue_key) => {}
+                    CommandAction::Search(query) => {
+                        let _ = app.search_issues(&query);
+                    }
                 }
+            } else if !app.command_palette.input.is_empty() {
+                let query = app.command_palette.input.clone();
+                let _ = app.search_issues(&query);
             }
             app.command_palette.open = false;
             app.command_palette.input = String::new();
@@ -265,14 +272,25 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
     InputResult::Handled
 }
 
-fn cycle_state(app: &mut App, issue: &proto::Issue) {
-    let next = match issue.state.as_str() {
-        proto::STATE_BACKLOG => proto::STATE_TODO,
-        proto::STATE_TODO => proto::STATE_IN_PROGRESS,
-        proto::STATE_IN_PROGRESS => proto::STATE_REVIEW,
-        proto::STATE_REVIEW => proto::STATE_DONE,
-        proto::STATE_DONE => proto::STATE_BACKLOG,
-        _ => proto::STATE_TODO,
+fn cycle_state(app: &mut App, issue: &proto::Issue, reverse: bool) {
+    let next = if !reverse {
+        match issue.state.as_str() {
+            proto::STATE_BACKLOG => proto::STATE_TODO,
+            proto::STATE_TODO => proto::STATE_IN_PROGRESS,
+            proto::STATE_IN_PROGRESS => proto::STATE_REVIEW,
+            proto::STATE_REVIEW => proto::STATE_DONE,
+            proto::STATE_DONE => proto::STATE_TODO,
+            _ => proto::STATE_TODO,
+        }
+    } else {
+        match issue.state.as_str() {
+            proto::STATE_BACKLOG => proto::STATE_DONE,
+            proto::STATE_TODO => proto::STATE_BACKLOG,
+            proto::STATE_IN_PROGRESS => proto::STATE_TODO,
+            proto::STATE_REVIEW => proto::STATE_IN_PROGRESS,
+            proto::STATE_DONE => proto::STATE_REVIEW,
+            _ => proto::STATE_BACKLOG,
+        }
     };
 
     let params = proto::IssueUpdateStateParams {

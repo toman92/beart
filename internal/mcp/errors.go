@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -40,15 +41,15 @@ func mapDaemonError(method string, err error) *ToolResult {
 
 func businessErrorResult(ce *client.ClientError) *ToolResult {
 	name := errorName(ce.Code)
+	b, _ := json.MarshalIndent(map[string]any{
+		"code":    ce.Code,
+		"name":    name,
+		"message": ce.Message,
+		"data":    ce.Data,
+	}, "", "  ")
 	return &ToolResult{
 		Content: []ContentBlock{
-			{Type: "text", Text: fmt.Sprintf("%s: %s", name, ce.Message)},
-			{Type: "application/json", JSON: map[string]any{
-				"code":    ce.Code,
-				"name":    name,
-				"message": ce.Message,
-				"data":    ce.Data,
-			}},
+			{Type: "text", Text: fmt.Sprintf("%s: %s\n%s", name, ce.Message, string(b))},
 		},
 		IsError: true,
 	}
