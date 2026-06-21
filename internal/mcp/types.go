@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/toman92/beart/internal/client"
 )
 
 const (
@@ -30,7 +29,7 @@ type ToolDefinition struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-type ToolHandler func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult
+type ToolHandler func(ctx context.Context, s *Server, args map[string]any) *ToolResult
 
 type RegisteredTool struct {
 	Definition ToolDefinition

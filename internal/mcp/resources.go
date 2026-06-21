@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/proto"
 )
 
@@ -82,40 +81,39 @@ func (rh *ResourcesHandler) HandleRead(ctx context.Context, req *proto.Request) 
 }
 
 func (rh *ResourcesHandler) resolveURI(ctx context.Context, uri string) (*ResourceContent, error) {
-	cl := rh.server.client
-
+	
 	switch {
 	case strings.HasPrefix(uri, "beart://issue/") && strings.HasSuffix(uri, "/log"):
 		issueKey := strings.TrimPrefix(uri, "beart://issue/")
 		issueKey = strings.TrimSuffix(issueKey, "/log")
-		return rh.resolveIssueLog(ctx, cl, issueKey)
+		return rh.resolveIssueLog(ctx, rh.server, issueKey)
 
 	case strings.HasPrefix(uri, "beart://issue/") && strings.HasSuffix(uri, "/comments"):
 		issueKey := strings.TrimPrefix(uri, "beart://issue/")
 		issueKey = strings.TrimSuffix(issueKey, "/comments")
-		return rh.resolveIssueComments(ctx, cl, issueKey)
+		return rh.resolveIssueComments(ctx, rh.server, issueKey)
 
 	case strings.HasPrefix(uri, "beart://issue/"):
 		issueKey := strings.TrimPrefix(uri, "beart://issue/")
-		return rh.resolveIssue(ctx, cl, issueKey)
+		return rh.resolveIssue(ctx, rh.server, issueKey)
 
 	case strings.HasPrefix(uri, "beart://project/"):
 		projectID := strings.TrimPrefix(uri, "beart://project/")
-		return rh.resolveProject(ctx, cl, projectID)
+		return rh.resolveProject(ctx, rh.server, projectID)
 
 	case strings.HasPrefix(uri, "beart://iteration/"):
 		iterationID := strings.TrimPrefix(uri, "beart://iteration/")
-		return rh.resolveIteration(ctx, cl, iterationID)
+		return rh.resolveIteration(ctx, rh.server, iterationID)
 
 	default:
 		return nil, fmt.Errorf("unknown resource URI: %s", uri)
 	}
 }
 
-func (rh *ResourcesHandler) resolveIssue(ctx context.Context, cl *client.Client, issueKey string) (*ResourceContent, error) {
+func (rh *ResourcesHandler) resolveIssue(ctx context.Context, s *Server, issueKey string) (*ResourceContent, error) {
 	params := proto.IssueGetParams{IssueID: issueKey}
 	result := &proto.IssueGetResult{}
-	if err := cl.Call(ctx, proto.MethodIssueGet, params, result); err != nil {
+	if err := s.CallDaemon(ctx, proto.MethodIssueGet, params, result); err != nil {
 		return nil, fmt.Errorf("get issue: %w", err)
 	}
 
@@ -144,10 +142,10 @@ func (rh *ResourcesHandler) resolveIssue(ctx context.Context, cl *client.Client,
 	}, nil
 }
 
-func (rh *ResourcesHandler) resolveProject(ctx context.Context, cl *client.Client, projectID string) (*ResourceContent, error) {
+func (rh *ResourcesHandler) resolveProject(ctx context.Context, s *Server, projectID string) (*ResourceContent, error) {
 	params := proto.ProjectGetParams{ProjectID: projectID}
 	project := &proto.Project{}
-	if err := cl.Call(ctx, proto.MethodProjectGet, params, project); err != nil {
+	if err := s.CallDaemon(ctx, proto.MethodProjectGet, params, project); err != nil {
 		return nil, fmt.Errorf("get project: %w", err)
 	}
 
@@ -163,10 +161,10 @@ func (rh *ResourcesHandler) resolveProject(ctx context.Context, cl *client.Clien
 	}, nil
 }
 
-func (rh *ResourcesHandler) resolveIteration(ctx context.Context, cl *client.Client, iterationID string) (*ResourceContent, error) {
+func (rh *ResourcesHandler) resolveIteration(ctx context.Context, s *Server, iterationID string) (*ResourceContent, error) {
 	params := proto.IterationGetParams{IterationID: iterationID}
 	iteration := &proto.Iteration{}
-	if err := cl.Call(ctx, proto.MethodIterationGet, params, iteration); err != nil {
+	if err := s.CallDaemon(ctx, proto.MethodIterationGet, params, iteration); err != nil {
 		return nil, fmt.Errorf("get iteration: %w", err)
 	}
 
@@ -182,12 +180,12 @@ func (rh *ResourcesHandler) resolveIteration(ctx context.Context, cl *client.Cli
 	}, nil
 }
 
-func (rh *ResourcesHandler) resolveIssueLog(ctx context.Context, cl *client.Client, issueKey string) (*ResourceContent, error) {
+func (rh *ResourcesHandler) resolveIssueLog(ctx context.Context, s *Server, issueKey string) (*ResourceContent, error) {
 	params := proto.AuditListActivitiesParams{
 		IssueID: issueKey,
 	}
 	result := &proto.PageResponse[proto.Activity]{}
-	if err := cl.Call(ctx, proto.MethodAuditListActivities, params, result); err != nil {
+	if err := s.CallDaemon(ctx, proto.MethodAuditListActivities, params, result); err != nil {
 		return nil, fmt.Errorf("list activities: %w", err)
 	}
 
@@ -207,12 +205,12 @@ func (rh *ResourcesHandler) resolveIssueLog(ctx context.Context, cl *client.Clie
 	}, nil
 }
 
-func (rh *ResourcesHandler) resolveIssueComments(ctx context.Context, cl *client.Client, issueKey string) (*ResourceContent, error) {
+func (rh *ResourcesHandler) resolveIssueComments(ctx context.Context, s *Server, issueKey string) (*ResourceContent, error) {
 	params := proto.CommentListParams{
 		IssueID: issueKey,
 	}
 	result := &proto.PageResponse[proto.IssueComment]{}
-	if err := cl.Call(ctx, proto.MethodCommentList, params, result); err != nil {
+	if err := s.CallDaemon(ctx, proto.MethodCommentList, params, result); err != nil {
 		return nil, fmt.Errorf("list comments: %w", err)
 	}
 
