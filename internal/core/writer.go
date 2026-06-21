@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/toman92/beart/internal/proto"
 )
@@ -167,6 +168,25 @@ func toRPC(err error) *proto.RPCError {
 		return rpcErr
 	}
 	return proto.ErrInternal(err.Error())
+}
+
+func (w *Writer) validateIssueLabels(tx *sql.Tx, projectID string, labelIDs []string) *proto.RPCError {
+	for _, lid := range labelIDs {
+		if lid == "" {
+			return proto.ErrValidation("labels", "empty label id")
+		}
+		label, err := w.store.GetLabel(tx, lid)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return proto.ErrValidation("labels", fmt.Sprintf("unknown label id %q", lid))
+			}
+			return proto.ErrInternal(err.Error())
+		}
+		if label.ProjectID != projectID {
+			return proto.ErrValidation("labels", fmt.Sprintf("label %q does not belong to project", lid))
+		}
+	}
+	return nil
 }
 
 func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
@@ -496,6 +516,9 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID str
 	if err := w.store.CreateIssue(tx, issue); err != nil {
 		return nil, toRPC(err)
 	}
+	if rpcErr := w.validateIssueLabels(tx, p.ProjectID, p.Labels); rpcErr != nil {
+		return nil, rpcErr
+	}
 	for _, labelID := range p.Labels {
 		if err := w.store.AssignLabel(tx, id, labelID); err != nil {
 			return nil, toRPC(err)
@@ -566,6 +589,9 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	if p.Labels != nil {
+		if rpcErr := w.validateIssueLabels(tx, issue.ProjectID, p.Labels); rpcErr != nil {
+			return nil, rpcErr
+		}
 		if err := w.store.ReplaceIssueLabels(tx, issueID, p.Labels); err != nil {
 			return nil, toRPC(err)
 		}
@@ -1123,6 +1149,9 @@ func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage, actorID str
 	}
 	issueID := issue.ID
 
+	if rpcErr := w.validateIssueLabels(tx, issue.ProjectID, p.LabelIDs); rpcErr != nil {
+		return nil, rpcErr
+	}
 	for _, lid := range p.LabelIDs {
 		if err := w.store.AssignLabel(tx, issueID, lid); err != nil {
 			return nil, toRPC(err)

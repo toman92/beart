@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +11,30 @@ import (
 
 	"github.com/toman92/beart/internal/proto"
 )
+
+const (
+	// maxMCPMessageSize is the maximum JSON-RPC line size read from stdin.
+	maxMCPMessageSize = 16 * 1024 * 1024
+)
+
+// ParseRequestError is returned when a stdin line is not valid JSON-RPC.
+type ParseRequestError struct {
+	ID  json.RawMessage
+	Err error
+}
+
+func (e *ParseRequestError) Error() string {
+	return fmt.Sprintf("parse request: %v", e.Err)
+}
+
+// SkipLineError is returned when a stdin line exceeds the max read size.
+type SkipLineError struct {
+	Err error
+}
+
+func (e *SkipLineError) Error() string {
+	return fmt.Sprintf("skip line: %v", e.Err)
+}
 
 type Transport struct {
 	reader *bufio.Scanner
@@ -28,8 +53,11 @@ func NewTransport() *Transport {
 			fmt.Fprintf(os.Stderr, "[beart-mcp] logging to %s (and stderr)\n", path)
 		}
 	}
+	scanner := bufio.NewScanner(os.Stdin)
+	buf := make([]byte, 64*1024)
+	scanner.Buffer(buf, maxMCPMessageSize)
 	return &Transport{
-		reader: bufio.NewScanner(os.Stdin),
+		reader: scanner,
 		writer: os.Stdout,
 		logger: log.New(io.MultiWriter(writers...), "[beart-mcp] ", log.LstdFlags),
 	}
@@ -38,6 +66,9 @@ func NewTransport() *Transport {
 func (t *Transport) ReadRequest() (*proto.Request, error) {
 	if !t.reader.Scan() {
 		if err := t.reader.Err(); err != nil {
+			if errors.Is(err, bufio.ErrTooLong) {
+				return nil, &SkipLineError{Err: err}
+			}
 			return nil, fmt.Errorf("read stdin: %w", err)
 		}
 		return nil, io.EOF
@@ -46,7 +77,11 @@ func (t *Transport) ReadRequest() (*proto.Request, error) {
 	line := t.reader.Bytes()
 	req := &proto.Request{}
 	if err := json.Unmarshal(line, req); err != nil {
-		return nil, fmt.Errorf("unmarshal request: %w", err)
+		var partial struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.Unmarshal(line, &partial)
+		return nil, &ParseRequestError{ID: partial.ID, Err: err}
 	}
 	return req, nil
 }
