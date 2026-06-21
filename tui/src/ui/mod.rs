@@ -5,7 +5,7 @@ use crate::app::{App, CommandPalette, FocusPane, View};
 use crate::proto;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 
@@ -161,6 +161,8 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
         format!(" {} ({})", view_name, app.issues.len())
     };
 
+    let inner_width = area.width.saturating_sub(2) as usize;
+
     let list_items: Vec<ListItem> = app
         .issues
         .iter()
@@ -185,33 +187,52 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
             } else {
                 Color::Reset
             };
-
-            let line = Line::from(vec![
-                Span::styled(
-                    format!(" {:<9}", issue.issue_key),
-                    Style::default().fg(Color::Cyan),
-                ),
-                Span::styled(
-                    format!(" {}", glyph),
-                    Style::default().fg(state_color(&issue.state)),
-                ),
-                Span::styled(
-                    format!(" {}", p_glyph),
-                    Style::default().fg(priority_color(&issue.priority)),
-                ),
-                Span::raw(format!(" {}", &issue.title)),
-                Span::styled(
-                    assignee,
-                    Style::default().fg(Color::Yellow),
-                ),
-                Span::styled(
-                    due,
-                    Style::default().fg(Color::DarkGray),
-                ),
-            ]);
-
             let style = Style::default().bg(bg);
-            ListItem::new(line).style(style)
+
+            let key = format!(" {:<9}", issue.issue_key);
+            let glyph_s = format!(" {}", glyph);
+            let pri_s = format!(" {}", p_glyph);
+            let prefix_cols = key.chars().count() + glyph_s.chars().count() + pri_s.chars().count();
+            let suffix_cols = assignee.chars().count() + due.chars().count();
+            let title_width = inner_width
+                .saturating_sub(prefix_cols + suffix_cols + 1)
+                .max(1);
+            let title_lines = wrap_text(&issue.title, title_width);
+            let indent = " ".repeat(prefix_cols);
+
+            let key_style = Style::default().fg(Color::Cyan);
+            let glyph_style = Style::default().fg(state_color(&issue.state));
+            let pri_style = Style::default().fg(priority_color(&issue.priority));
+            let assignee_style = Style::default().fg(Color::Yellow);
+            let due_style = Style::default().fg(Color::DarkGray);
+
+            let mut lines: Vec<Line> = Vec::with_capacity(title_lines.len());
+            for (ti, title_part) in title_lines.iter().enumerate() {
+                let is_last = ti == title_lines.len() - 1;
+                if ti == 0 {
+                    let mut spans = vec![
+                        Span::styled(key.clone(), key_style),
+                        Span::styled(glyph_s.clone(), glyph_style),
+                        Span::styled(pri_s.clone(), pri_style),
+                        Span::raw(format!(" {title_part}")),
+                    ];
+                    if is_last {
+                        spans.push(Span::styled(assignee.clone(), assignee_style));
+                        spans.push(Span::styled(due.clone(), due_style));
+                    }
+                    lines.push(Line::from(spans));
+                } else if is_last {
+                    lines.push(Line::from(vec![
+                        Span::raw(format!("{indent}{title_part}")),
+                        Span::styled(assignee.clone(), assignee_style),
+                        Span::styled(due.clone(), due_style),
+                    ]));
+                } else {
+                    lines.push(Line::from(format!("{indent}{title_part}")));
+                }
+            }
+
+            ListItem::new(Text::from(lines)).style(style)
         })
         .collect();
 
@@ -815,4 +836,92 @@ pub fn render_markdown<'a>(text: &'a str) -> Vec<Line<'a>> {
     }
 
     lines
+}
+
+/// Word-wrap text to at most `width` columns (char count). Long tokens split hard.
+pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    if text.is_empty() {
+        return vec![String::new()];
+    }
+
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_len = 0usize;
+
+    for word in text.split_whitespace() {
+        let word_len = word.chars().count();
+        if word_len > width {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+                current_len = 0;
+            }
+            let mut chars = word.chars();
+            loop {
+                let chunk: String = chars.by_ref().take(width).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                if chunk.chars().count() < width {
+                    current = chunk;
+                    current_len = current.chars().count();
+                } else {
+                    lines.push(chunk);
+                }
+            }
+            continue;
+        }
+
+        if current.is_empty() {
+            current = word.to_string();
+            current_len = word_len;
+        } else if current_len + 1 + word_len <= width {
+            current.push(' ');
+            current.push_str(word);
+            current_len += 1 + word_len;
+        } else {
+            lines.push(current);
+            current = word.to_string();
+            current_len = word_len;
+        }
+    }
+
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::wrap_text;
+
+    #[test]
+    fn wrap_empty() {
+        assert_eq!(wrap_text("", 10), vec![""]);
+    }
+
+    #[test]
+    fn wrap_short_title() {
+        assert_eq!(wrap_text("Hello world", 20), vec!["Hello world"]);
+    }
+
+    #[test]
+    fn wrap_breaks_on_words() {
+        assert_eq!(
+            wrap_text("one two three four", 8),
+            vec!["one two", "three", "four"]
+        );
+    }
+
+    #[test]
+    fn wrap_long_token() {
+        assert_eq!(
+            wrap_text("abcdefghijklmnop", 5),
+            vec!["abcde", "fghij", "klmno", "p"]
+        );
+    }
 }
