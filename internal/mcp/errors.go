@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	MCPCodeParseError     = -32700
 	MCPCodeMethodNotFound = -32601
 	MCPCodeInternalError  = -32603
 	MCPCodeInvalidParams  = -32602

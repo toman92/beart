@@ -78,6 +78,21 @@ func (s *Server) Run() error {
 				s.transport.Log("stdin closed, shutting down")
 				return nil
 			}
+			var parseErr *ParseRequestError
+			if errors.As(err, &parseErr) {
+				s.transport.Log("invalid JSON-RPC request: %v", parseErr.Err)
+				if len(parseErr.ID) > 0 && string(parseErr.ID) != "null" {
+					if werr := s.transport.WriteError(parseErr.ID, MCPCodeParseError, "Parse error", nil); werr != nil {
+						s.transport.Log("write parse error response: %v", werr)
+					}
+				}
+				continue
+			}
+			var skipErr *SkipLineError
+			if errors.As(err, &skipErr) {
+				s.transport.Log("skipped oversized stdin line: %v", skipErr.Err)
+				continue
+			}
 			return fmt.Errorf("read request: %w", err)
 		}
 
