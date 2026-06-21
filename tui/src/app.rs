@@ -643,6 +643,21 @@ impl App {
         }
     }
 
+    /// Return to the standard 3-pane All Issues layout (sidebar + list + detail).
+    pub fn restore_all_issues_view(&mut self) {
+        self.view = View::AllIssues;
+        self.focus = FocusPane::IssueList;
+    }
+
+    pub fn reset_to_all_issues(&mut self, clear_filters: bool, status: &str) {
+        if clear_filters {
+            self.quick_filters = QuickFilter::default();
+        }
+        self.restore_all_issues_view();
+        self.set_status(status.into());
+        self.apply_filter_and_refetch();
+    }
+
     pub fn cycle_label_filter(&mut self) {
         if self.labels.is_empty() {
             self.set_status("No labels — create via CLI".into());
