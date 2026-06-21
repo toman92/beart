@@ -110,18 +110,52 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 ### Connection resilience
 
 `beart-mcp` must stay connected to the daemon over UDS while the MCP host may idle for
-minutes between tool calls. Built-in defenses:
+minutes between tool calls. There are **two connection layers**:
+
+| Layer | What breaks | What recovers |
+|-------|-------------|---------------|
+| **Host ↔ beart-mcp** (stdio) | Cursor shows "Connection closed" / "Not connected" | Cursor respawns `beart-mcp`; process must not exit on bad stdin |
+| **beart-mcp ↔ daemon** (UDS) | Tool calls fail with connection errors | Built-in keepalive + reconnect (below) |
+
+Built-in defenses (daemon layer):
 
 1. **Keepalive** — `session.ping` every 90s (under the 5-minute daemon idle timeout).
 2. **Reconnect** — transparent reconnect + single retry on connection errors (`broken pipe`,
    EOF, reset).
 3. **Initialize probe** — verifies daemon connectivity on each MCP session start.
-4. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
+4. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
+5. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
+   does not exit (see BRT-71).
+6. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
 
 Install rule: **`beart-mcp` must be the compiled Go binary** on PATH or an absolute path.
 Do not wrap it in shell scripts (breaks upgrades, stale processes, and error handling).
 
+#### Upgrading beart-mcp
+
+After `go build` or package install, **restart the MCP server in your host** (Cursor: toggle
+the Beart server off/on in MCP settings). The old subprocess keeps running until the host
+restarts it — stale binaries cause symptoms like `unknown method: ping` in logs.
+
+```bash
+go build -o ~/.local/bin/beart-mcp ./cmd/beart-mcp/
+# Then restart Beart MCP in Cursor (or your host)
+```
+
 Optional: set `BEART_MCP_LOG=/path/to/log` in the host env block. Logs go to stderr and the file (0600). Records startup, tool calls (with duration), reconnects, and daemon RPC failures. See `docs/usage.md` § Diagnostics & logging.
+
+**Log patterns (BEART_MCP_LOG):**
+
+| Log line | Meaning |
+|----------|---------|
+| `stdin closed, shutting down` | Host closed stdio; host will typically respawn a new process |
+| `daemon connection lost, reconnecting...` | UDS dropped; auto-reconnect in progress |
+| `invalid JSON-RPC request` | Bad stdin frame skipped; session continues (post BRT-71) |
+| `unknown method: ping` | **Stale binary** — rebuild and restart MCP in the host |
+| `tool … business_error` | Daemon rejected the call (validation, version conflict, etc.) — not a disconnect |
+
+For `update_issue_state` / `update_issue` version conflicts, call `get_issue` first and pass
+`expected_version`, or omit it for last-write-wins where supported.
 
 ### `get_issue` result shape (D-18)
 

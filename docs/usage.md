@@ -790,6 +790,9 @@ When `BEART_MCP_LOG` is set, `beart-mcp` writes to stderr **and** the log file:
 | Tool call | `tool create_issue ok duration=12ms` or `tool update_issue_state business_error duration=8ms` |
 | Connection | `daemon connection lost, reconnecting...`, `reconnected to daemon at ...` |
 | Keepalive | `keepalive reconnect failed: ...` |
+| Stdio | `invalid JSON-RPC request: ...`, `skipped oversized stdin line: ...` |
+| Shutdown | `stdin closed, shutting down` (host respawn; normal) |
+| Stale binary | `unknown method: ping` — rebuild `beart-mcp` and restart MCP in the host |
 | Daemon RPC | `daemon call issue.update_state failed: ...` |
 
 ```bash
@@ -862,6 +865,34 @@ journalctl --user -u beart-daemon -f
 # MCP tool-call log (when BEART_MCP_LOG is set)
 tail -f /tmp/beart-mcp.log
 ```
+
+### MCP shows "Connection closed" or "Not connected"
+
+Two layers: **Cursor ↔ beart-mcp** (stdio) and **beart-mcp ↔ daemon** (UDS).
+
+```bash
+# 1. Confirm daemon is healthy
+beart doctor
+
+# 2. Tail MCP log (set BEART_MCP_LOG in ~/.cursor/mcp.json env)
+tail -f /tmp/beart-mcp.log
+
+# 3. Rebuild and restart MCP in Cursor after upgrades
+go build -o ~/.local/bin/beart-mcp ./cmd/beart-mcp/
+# Toggle Beart MCP off/on in Cursor settings
+
+# 4. Verify CLI still works (isolates host vs daemon)
+beart issue list
+```
+
+| Log pattern | Action |
+|-------------|--------|
+| `stdin closed, shutting down` | Normal host respawn; wait for reconnect or toggle MCP |
+| `invalid JSON-RPC request` | Session continues; ignore unless repeated |
+| `unknown method: ping` | Stale `beart-mcp` binary — rebuild + restart MCP |
+| `daemon connection lost, reconnecting...` | Auto-recovering; if persistent, restart `beart-daemon` |
+
+See `docs/mcp.md` § Connection resilience for full details.
 
 ### MCP tools return internal error on issue keys
 
