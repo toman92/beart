@@ -1,4 +1,4 @@
-use crate::app::App;
+use crate::app::{App, FocusPane};
 use crate::proto;
 use crate::ui;
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -77,33 +77,61 @@ pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &m
 }
 
 pub fn render_activity_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &mut App) {
+    let title = format!(
+        " Activity Feed (global, {} events) ",
+        app.detail_activities.len()
+    );
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" Activity Feed ");
+        .border_style(if app.focus == FocusPane::Detail {
+            Style::default().fg(Color::Cyan)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        })
+        .title(title);
 
-    let lines: Vec<Line> = app
+    if app.detail_activities.is_empty() {
+        let paragraph = Paragraph::new(Line::from(Span::styled(
+            "No activity yet",
+            Style::default().fg(Color::DarkGray),
+        )))
+        .block(block);
+        frame.render_widget(paragraph, area);
+        return;
+    }
+
+    let list_items: Vec<ListItem> = app
         .detail_activities
         .iter()
-        .map(|a| {
-            let event_desc = format!(
-                "{} {} {} {}",
-                &a.created_at[..19],
-                abbreviate(&a.actor_id, 8),
-                a.event_type,
-                a.field_changed
-            );
-            Line::from(Span::styled(event_desc, Style::default().fg(Color::White)))
+        .enumerate()
+        .map(|(i, a)| {
+            let issue_key = app.activity_issue_label(&a.issue_id);
+            let actor = app.actor_display_name(&a.actor_id);
+            let field = if a.field_changed.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", a.field_changed)
+            };
+            let timestamp = a.created_at.get(..19).unwrap_or(&a.created_at);
+            let line = Line::from(vec![
+                Span::styled(timestamp, Style::default().fg(Color::DarkGray)),
+                Span::raw(" "),
+                Span::styled(format!("[{issue_key}]"), Style::default().fg(Color::Cyan)),
+                Span::raw(" "),
+                Span::styled(actor, Style::default().fg(Color::Yellow)),
+                Span::raw(format!(" {}{}", a.event_type, field)),
+            ]);
+            let bg = if i == app.activity_selected && app.focus == FocusPane::Detail {
+                Color::DarkGray
+            } else {
+                Color::Reset
+            };
+            ListItem::new(line).style(Style::default().bg(bg))
         })
         .collect();
 
-    let paragraph = Paragraph::new(lines).block(block);
-    frame.render_widget(paragraph, area);
-}
-
-fn abbreviate(s: &str, max: usize) -> &str {
-    if s.len() > max {
-        &s[..max]
-    } else {
-        s
-    }
+    app.activity_list_state
+        .select(Some(app.activity_selected));
+    let list = List::new(list_items).block(block);
+    frame.render_stateful_widget(list, area, &mut app.activity_list_state);
 }
