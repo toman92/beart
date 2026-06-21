@@ -33,10 +33,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                             app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
                     }
                     _ => {
-                        app.activity_selected = app
-                            .activity_selected
-                            .saturating_add(1)
-                            .min(app.detail_activities.len().saturating_sub(1));
+                        app.activity_scroll_down();
                     }
                 }
             } else {
@@ -132,6 +129,13 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
         KeyCode::Char('r') => {
             app.refresh();
             app.set_status("Refreshed".into());
+        }
+        KeyCode::Char(']') if app.view == View::Activity && app.focus != FocusPane::Sidebar => {
+            if app.has_more_activities() {
+                app.load_more_activities();
+            } else {
+                app.set_status("No more activity events".into());
+            }
         }
         KeyCode::Char('n') => {
             app.set_status("To create an issue, use the CLI: beart issue create".into());

@@ -1046,18 +1046,30 @@ func scanActivities(rows *sql.Rows) ([]*proto.Activity, error) {
 	var activities []*proto.Activity
 	for rows.Next() {
 		var a proto.Activity
-		var prevHash string
+		var prevHash sql.NullString
 		var issueID sql.NullString
-		err := rows.Scan(&a.ID, &issueID, &a.ActorID, &a.Scope, &a.EventType, &a.FieldChanged,
-			&a.OldValue, &a.NewValue, &a.CreatedAt, &prevHash, &a.CurrentHash)
+		var fieldChanged sql.NullString
+		var oldVal sql.NullString
+		var newVal sql.NullString
+		err := rows.Scan(&a.ID, &issueID, &a.ActorID, &a.Scope, &a.EventType, &fieldChanged,
+			&oldVal, &newVal, &a.CreatedAt, &prevHash, &a.CurrentHash)
 		if err != nil {
 			return nil, err
 		}
 		if issueID.Valid {
 			a.IssueID = &issueID.String
 		}
-		if prevHash != "" {
-			a.PrevHash = &prevHash
+		if fieldChanged.Valid {
+			a.FieldChanged = fieldChanged.String
+		}
+		if oldVal.Valid {
+			a.OldValue = &oldVal.String
+		}
+		if newVal.Valid {
+			a.NewValue = &newVal.String
+		}
+		if prevHash.Valid && prevHash.String != "" {
+			a.PrevHash = &prevHash.String
 		}
 		activities = append(activities, &a)
 	}

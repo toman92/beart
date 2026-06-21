@@ -77,10 +77,7 @@ pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &m
 }
 
 pub fn render_activity_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &mut App) {
-    let title = format!(
-        " Activity Feed (global, {} events) ",
-        app.detail_activities.len()
-    );
+    let title = app.activity_feed_title();
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(if app.focus == FocusPane::Detail {

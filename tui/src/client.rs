@@ -40,7 +40,6 @@ pub struct NotificationEnvelope {
 pub struct ClientError {
     pub code: i32,
     pub message: String,
-    #[allow(dead_code)]
     pub data: Option<serde_json::Value>,
 }
 

@@ -295,17 +295,23 @@ Results include a snippet showing where the query matched, with the matched term
 Every mutation — by you or an AI agent — is recorded in the global HMAC audit chain.
 
 ```bash
-# View activity for an issue
+# View activity for an issue (paginated, default 50 per page)
 beart activity list --issue ENG-104
 
 # View all activity (global audit feed)
 beart activity list
+
+# Paginate (cursor is the last activity ID from the previous page's next_cursor)
+beart activity list --limit 50 --json | jq .next_cursor
+beart activity list --cursor <activity-id> --limit 50
 
 # Verify the audit chain integrity
 beart audit verify
 # ok: true, verified_count: 1523, broken_count: 0
 # (exit 0 = clean, 1 = broken, 2 = error)
 ```
+
+List methods use **cursor-based pagination** (`next_cursor` in JSON output). The global feed includes system events (e.g. `chain_genesis`) at the end of history; `prev_hash` is NULL only for genesis — the daemon handles this when scanning rows.
 
 The audit chain is tamper-evident: if someone edits an activity row in the database, `beart audit verify` will detect the broken HMAC link and report which activity was tampered. If tampering is detected at daemon startup, the daemon switches to read-only mode (writes rejected with `E_AUDIT_TAMPER`) so you can investigate + restore from backup.
 
@@ -378,6 +384,8 @@ Switch views with `g` followed by a letter:
 | `g m` | Mine | Issues assigned to you |
 | `g k` | Blocked | Issues with pending blockers |
 | `g A` | Activity | Global audit feed (all mutations) |
+
+In **Activity** view the detail pane shows the global audit feed (50 events per page). Use `j`/`k` to scroll; at the bottom of loaded rows, `j` or `]` loads the next page and places the first new row at the top of the viewport. The title shows `N loaded+` while more pages exist. `r` reloads from the newest events.
 
 ### Actions
 
