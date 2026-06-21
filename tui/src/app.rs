@@ -1,4 +1,4 @@
-use crate::client::{Client, NotificationEnvelope};
+use crate::client::{Client, ClientError, NotificationEnvelope};
 use crate::proto;
 use anyhow::Result;
 use ratatui::widgets::ListState;
@@ -72,6 +72,9 @@ pub struct QuickFilter {
 
 pub struct App {
     pub client: Client,
+    socket_path: String,
+    token: String,
+    connection_lost: bool,
     pub view: View,
     pub focus: FocusPane,
     pub issues: Vec<proto::Issue>,
@@ -223,12 +226,15 @@ impl CommandPalette {
 }
 
 impl App {
-    pub fn new(client: Client) -> Self {
+    pub fn new(client: Client, socket_path: String, token: String) -> Self {
         let issues = Vec::new();
         let mut cmd_palette = CommandPalette::new();
         cmd_palette.matches = cmd_palette.build_matches();
         App {
             client,
+            socket_path,
+            token,
+            connection_lost: false,
             view: View::AllIssues,
             focus: FocusPane::IssueList,
             issues,
@@ -290,6 +296,10 @@ impl App {
             self.selected_issue_idx = self.issues.len().saturating_sub(1);
         }
         self.loading = false;
+        if self.detail_issue.is_none() && !self.issues.is_empty() {
+            let idx = self.selected_issue_idx;
+            self.select_issue(idx);
+        }
         Ok(())
     }
 
@@ -426,29 +436,83 @@ impl App {
     }
 
     pub fn refresh(&mut self) {
-        let _ = self.fetch_projects();
-        let _ = self.fetch_actors();
-        let _ = self.fetch_all_issues();
-        let _ = self.fetch_iterations();
-        let _ = self.fetch_labels();
+        if self.connection_lost {
+            if let Err(e) = self.reconnect() {
+                self.set_status(format!("Reconnect failed: {e}"));
+            }
+            return;
+        }
+        self.refresh_data();
+    }
+
+    fn refresh_data(&mut self) {
+        if let Err(e) = self.fetch_projects() {
+            self.handle_client_error("load projects", e);
+        }
+        if let Err(e) = self.fetch_actors() {
+            self.handle_client_error("load actors", e);
+        }
+        if let Err(e) = self.fetch_all_issues() {
+            self.handle_client_error("load issues", e);
+        }
+        if let Err(e) = self.fetch_iterations() {
+            self.handle_client_error("load iterations", e);
+        }
+        if let Err(e) = self.fetch_labels() {
+            self.handle_client_error("load labels", e);
+        }
         if let Some(detail) = &self.detail_issue {
             let issue_id = detail.issue.id.clone();
-            let _ = self.fetch_issue_detail(&issue_id);
-            let _ = self.fetch_issue_activities(&issue_id);
-            let _ = self.fetch_issue_comments(&issue_id);
+            if let Err(e) = self.load_issue_detail(&issue_id) {
+                self.handle_client_error("refresh issue detail", e);
+            }
         }
         self.last_refresh = Instant::now();
     }
 
+    pub fn reconnect(&mut self) -> Result<()> {
+        let client = crate::client::connect(&self.socket_path, &self.token)?;
+        let _ = client.subscribe(None)?;
+        self.client = client;
+        self.connection_lost = false;
+        self.set_status("Reconnected to daemon".into());
+        self.refresh_data();
+        Ok(())
+    }
+
     pub fn select_issue(&mut self, idx: usize) {
-        if idx < self.issues.len() {
-            self.selected_issue_idx = idx;
-            if let Some(issue) = self.issues.get(idx) {
-                let issue_id = issue.id.clone();
-                let _ = self.fetch_issue_detail(&issue_id);
-                let _ = self.fetch_issue_activities(&issue_id);
-                let _ = self.fetch_issue_comments(&issue_id);
-            }
+        if idx >= self.issues.len() {
+            return;
+        }
+        if self.connection_lost && !self.try_reconnect_quiet() {
+            return;
+        }
+        self.selected_issue_idx = idx;
+        let issue_id = self.issues[idx].id.clone();
+        if let Err(e) = self.load_issue_detail(&issue_id) {
+            self.handle_client_error("load issue detail", e);
+        }
+    }
+
+    fn load_issue_detail(&mut self, issue_id: &str) -> Result<()> {
+        self.fetch_issue_detail(issue_id)?;
+        self.fetch_issue_activities(issue_id)?;
+        self.fetch_issue_comments(issue_id)?;
+        Ok(())
+    }
+
+    fn try_reconnect_quiet(&mut self) -> bool {
+        self.reconnect().is_ok()
+    }
+
+    fn handle_client_error(&mut self, op: &str, err: anyhow::Error) {
+        if is_connection_error(&err) {
+            self.connection_lost = true;
+            self.set_status(format!(
+                "Connection lost during {op} — press r to reconnect"
+            ));
+        } else {
+            self.set_status(format!("{op} failed: {err}"));
         }
     }
 
@@ -472,11 +536,18 @@ impl App {
             "issue.created" | "issue.updated" | "issue.state_changed" | "issue.deleted"
             | "issue.restored" | "dependency.added" | "dependency.removed" | "comment.added"
             | "comment.updated" | "comment.deleted" => {
-                let _ = self.fetch_all_issues();
-                if let Some(ref mut detail) = self.detail_issue {
+                if self.connection_lost {
+                    return;
+                }
+                if let Err(e) = self.fetch_all_issues() {
+                    self.handle_client_error("refresh issues", e);
+                    return;
+                }
+                if let Some(detail) = &self.detail_issue {
                     let issue_id = detail.issue.id.clone();
-                    let _ = self.fetch_issue_detail(&issue_id);
-                    let _ = self.fetch_issue_activities(&issue_id);
+                    if let Err(e) = self.load_issue_detail(&issue_id) {
+                        self.handle_client_error("refresh issue detail", e);
+                    }
                 }
                 if let Some(params) = &env.notification.params {
                     if let Ok(ev) =
@@ -489,10 +560,13 @@ impl App {
             }
             "subscription.lag" => {
                 self.set_status("Subscription lag — re-fetched".into());
-                let _ = self.fetch_all_issues();
+                if let Err(e) = self.fetch_all_issues() {
+                    self.handle_client_error("refresh issues", e);
+                }
             }
             "connection.closed" => {
-                self.set_status("Connection to daemon lost".into());
+                self.connection_lost = true;
+                self.set_status("Connection to daemon lost — press r to reconnect".into());
             }
             _ => {}
         }
@@ -505,6 +579,17 @@ fn abbreviate_actor_id(id: &str) -> String {
     } else {
         id.to_string()
     }
+}
+
+fn is_connection_error(err: &anyhow::Error) -> bool {
+    if let Some(ce) = err.downcast_ref::<ClientError>() {
+        let msg = ce.message.to_lowercase();
+        return msg.contains("connection closed")
+            || msg.contains("timeout")
+            || msg.contains("connection");
+    }
+    let msg = err.to_string().to_lowercase();
+    msg.contains("connection closed") || msg.contains("timeout")
 }
 
 fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {

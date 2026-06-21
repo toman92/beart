@@ -70,11 +70,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             };
         }
         KeyCode::Enter => {
-            if let Some(issue) = app.issues.get(app.selected_issue_idx) {
-                let issue_id = issue.id.clone();
-                let _ = app.fetch_issue_detail(&issue_id);
-                let _ = app.fetch_issue_activities(&issue_id);
-                let _ = app.fetch_issue_comments(&issue_id);
+            if app.issues.get(app.selected_issue_idx).is_some() {
+                app.select_issue(app.selected_issue_idx);
                 app.focus = FocusPane::Detail;
             }
         }
