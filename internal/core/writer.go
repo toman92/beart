@@ -101,11 +101,11 @@ func (w *Writer) emitNotification(method string, data json.RawMessage, actorID s
 		var issue proto.Issue
 		if json.Unmarshal(data, &issue) == nil {
 			params, _ := json.Marshal(proto.IssueEventParams{
-				IssueID:   issue.ID,
-				IssueKey:  issue.IssueKey,
-				Changed:   []string{"title", "state", "priority"},
-				ActorID:   actorID,
-				At:        issue.CreatedAt,
+				IssueID:  issue.ID,
+				IssueKey: issue.IssueKey,
+				Changed:  []string{"title", "state", "priority"},
+				ActorID:  actorID,
+				At:       issue.CreatedAt,
 			})
 			w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "issue.created", Params: params})
 		}
@@ -113,12 +113,12 @@ func (w *Writer) emitNotification(method string, data json.RawMessage, actorID s
 		var issue proto.Issue
 		if json.Unmarshal(data, &issue) == nil {
 			params, _ := json.Marshal(proto.IssueEventParams{
-				IssueID:   issue.ID,
-				IssueKey:  issue.IssueKey,
-				Changed:   []string{"fields"},
-				ActorID:   actorID,
-				Version:   issue.Version,
-				At:        issue.UpdatedAt,
+				IssueID:  issue.ID,
+				IssueKey: issue.IssueKey,
+				Changed:  []string{"fields"},
+				ActorID:  actorID,
+				Version:  issue.Version,
+				At:       issue.UpdatedAt,
 			})
 			w.notifier.Notify(proto.Notification{JSONRPC: "2.0", Method: "issue.updated", Params: params})
 		}
@@ -257,6 +257,18 @@ func (w *Writer) appendAudit(tx *sql.Tx, act *proto.Activity) *proto.RPCError {
 	return nil
 }
 
+// loadIssue resolves id or issue_key to a canonical issue record.
+func (w *Writer) loadIssue(tx *sql.Tx, idOrKey string, allowDeleted bool) (*proto.Issue, *proto.RPCError) {
+	issue, err := w.store.GetIssue(tx, idOrKey)
+	if err != nil {
+		return nil, proto.ErrNotFound("issue", idOrKey)
+	}
+	if !allowDeleted && issue.DeletedAt != nil {
+		return nil, proto.ErrNotFound("issue", idOrKey)
+	}
+	return issue, nil
+}
+
 func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.ProjectCreateParams](params)
 	if rpcErr != nil {
@@ -279,15 +291,15 @@ func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage, actorID s
 	now := NowMS()
 	id := NewUUIDv7()
 	project := &proto.Project{
-		ID:                  id,
-		Name:                p.Name,
-		Identifier:          p.Identifier,
-		Description:         p.Description,
+		ID:                 id,
+		Name:               p.Name,
+		Identifier:         p.Identifier,
+		Description:        p.Description,
 		AutoCompleteParent: acp,
 		AutoReopenParent:   arp,
-		Version:             1,
-		CreatedAt:           now,
-		UpdatedAt:           now,
+		Version:            1,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	if err := w.store.CreateProject(tx, project); err != nil {
 		return nil, toRPC(err)
@@ -508,6 +520,12 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	updates := map[string]interface{}{}
 	if p.Title != nil {
 		if len(*p.Title) > 512 {
@@ -535,31 +553,27 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 		if err != nil {
 			return nil, proto.ErrValidation("iteration_id", "not found")
 		}
-		issueForValidation, err := w.store.GetIssue(tx, p.IssueID)
-		if err != nil {
-			return nil, proto.ErrNotFound("issue", p.IssueID)
-		}
-		if it.ProjectID != issueForValidation.ProjectID {
+		if it.ProjectID != issue.ProjectID {
 			return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
 		}
 		updates["iteration_id"] = *p.IterationID
 	}
-	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	if p.Labels != nil {
-		if err := w.store.ReplaceIssueLabels(tx, p.IssueID, p.Labels); err != nil {
+		if err := w.store.ReplaceIssueLabels(tx, issueID, p.Labels); err != nil {
 			return nil, toRPC(err)
 		}
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "update_field",
@@ -578,13 +592,11 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage, actorI
 		return nil, rpcErr
 	}
 
-	issue, err := w.store.GetIssue(tx, p.IssueID)
-	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
-	if issue.DeletedAt != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
-	}
+	issueID := issue.ID
 
 	fromState := issue.State
 	if rpcErr := ValidateStateTransition(fromState, p.State, true); rpcErr != nil {
@@ -592,7 +604,7 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage, actorI
 	}
 
 	if NeedsBlockerCheck(fromState, p.State) {
-		ids, keys, err := w.store.GetBlockingIssueIDs(tx, p.IssueID)
+		ids, keys, err := w.store.GetBlockingIssueIDs(tx, issueID)
 		if err != nil {
 			return nil, toRPC(err)
 		}
@@ -601,7 +613,7 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage, actorI
 		}
 	}
 
-	newVersion, err := w.store.UpdateIssueState(tx, p.IssueID, p.State, p.ExpectedVersion)
+	newVersion, err := w.store.UpdateIssueState(tx, issueID, p.State, p.ExpectedVersion)
 	if err != nil {
 		return nil, toRPC(err)
 	}
@@ -609,7 +621,7 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage, actorI
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "update_state",
@@ -623,25 +635,25 @@ func (w *Writer) execIssueUpdateState(tx *sql.Tx, params json.RawMessage, actorI
 	}
 
 	if p.State == proto.StateDone {
-		if err := w.rollup.UpwardRollup(tx, p.IssueID, actorID, w.store, w.hmacKey); err != nil {
+		if err := w.rollup.UpwardRollup(tx, issueID, actorID, w.store, w.hmacKey); err != nil {
 			return nil, proto.ErrInternal(err.Error())
 		}
 	}
 
 	if fromState == proto.StateDone && p.State != proto.StateDone {
-		if err := w.rollup.DownwardReopen(tx, p.IssueID, actorID, w.store, w.hmacKey); err != nil {
+		if err := w.rollup.DownwardReopen(tx, issueID, actorID, w.store, w.hmacKey); err != nil {
 			return nil, proto.ErrInternal(err.Error())
 		}
 	}
 
 	if p.State == proto.StateInProgress && fromState != proto.StateInProgress {
-		if err := w.rollup.DownwardStart(tx, p.IssueID, actorID, w.store, w.hmacKey); err != nil {
+		if err := w.rollup.DownwardStart(tx, issueID, actorID, w.store, w.hmacKey); err != nil {
 			return nil, proto.ErrInternal(err.Error())
 		}
 	}
 
 	return reply(proto.IssueUpdateStateResult{
-		ID:      p.IssueID,
+		ID:      issueID,
 		State:   p.State,
 		Version: newVersion,
 	})
@@ -652,33 +664,38 @@ func (w *Writer) execIssueDelete(tx *sql.Tx, params json.RawMessage, actorID str
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
 
-	children, err := w.store.GetIssueChildren(tx, p.IssueID)
+	children, err := w.store.GetIssueChildren(tx, issueID)
 	if err != nil {
 		return nil, toRPC(err)
 	}
 	for _, child := range children {
 		if child.DeletedAt == nil {
-			grandparent, _ := w.store.GetIssueParentID(tx, p.IssueID)
+			grandparent, _ := w.store.GetIssueParentID(tx, issueID)
 			if grandparent != nil {
 				if _, err := w.rollup.CheckNestingDepth(tx, *grandparent); err != nil {
 					return nil, toRPC(err)
 				}
 			}
-			if _, err := w.store.ReparentChildren(tx, p.IssueID, grandparent); err != nil {
+			if _, err := w.store.ReparentChildren(tx, issueID, grandparent); err != nil {
 				return nil, toRPC(err)
 			}
 			break
 		}
 	}
-	if err := w.store.SoftDeleteIssue(tx, p.IssueID, actorID); err != nil {
+	if err := w.store.SoftDeleteIssue(tx, issueID, actorID); err != nil {
 		return nil, toRPC(err)
 	}
 
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
-		IssueID:   &p.IssueID,
+		IssueID:   &issueID,
 		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "delete_issue",
@@ -695,17 +712,23 @@ func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage, actorID st
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if err := w.store.RestoreIssue(tx, p.IssueID); err != nil {
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, true)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
+	if err := w.store.RestoreIssue(tx, issueID); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
-		IssueID:   &p.IssueID,
+		IssueID:   &issueID,
 		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "restore_issue",
@@ -722,15 +745,20 @@ func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage, actorID s
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
+	var resolvedParentID *string
 	if p.ParentID != nil {
-		parent, err := w.store.GetIssue(tx, *p.ParentID)
-		if err != nil {
-			return nil, proto.ErrNotFound("issue", *p.ParentID)
+		parent, rpcErr := w.loadIssue(tx, *p.ParentID, false)
+		if rpcErr != nil {
+			return nil, rpcErr
 		}
-		if parent.DeletedAt != nil {
-			return nil, proto.ErrNotFound("issue", *p.ParentID)
-		}
-		depth, err := w.rollup.CheckNestingDepth(tx, *p.ParentID)
+		resolvedParentID = &parent.ID
+		depth, err := w.rollup.CheckNestingDepth(tx, parent.ID)
 		if err != nil {
 			return nil, proto.ErrInternal(err.Error())
 		}
@@ -738,17 +766,17 @@ func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage, actorID s
 			return nil, proto.ErrValidation("parent_id", "max nesting depth exceeded")
 		}
 	}
-	if _, err := w.store.ReparentIssue(tx, p.IssueID, p.ParentID, p.ExpectedVersion); err != nil {
+	if _, err := w.store.ReparentIssue(tx, issueID, resolvedParentID, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
-		IssueID:   &p.IssueID,
+		IssueID:   &issueID,
 		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "reparent",
@@ -765,18 +793,24 @@ func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage, actorI
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	updates := map[string]interface{}{"assignee_id": p.ActorID}
-	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, 0); err != nil {
+	if _, err := w.store.UpdateIssue(tx, issueID, updates, 0); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "assign",
@@ -794,18 +828,24 @@ func (w *Writer) execIssueSetPriority(tx *sql.Tx, params json.RawMessage, actorI
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	updates := map[string]interface{}{"priority": p.Priority}
-	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "set_priority",
@@ -823,18 +863,24 @@ func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage, actorID str
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	updates := map[string]interface{}{"due_date": p.DueDate}
-	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "set_due",
@@ -852,31 +898,33 @@ func (w *Writer) execIssueChangeIteration(tx *sql.Tx, params json.RawMessage, ac
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	if p.IterationID != nil {
 		it, err := w.store.GetIteration(tx, *p.IterationID)
 		if err != nil {
 			return nil, proto.ErrValidation("iteration_id", "not found")
-		}
-		issue, err := w.store.GetIssue(tx, p.IssueID)
-		if err != nil {
-			return nil, proto.ErrNotFound("issue", p.IssueID)
 		}
 		if it.ProjectID != issue.ProjectID {
 			return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
 		}
 	}
 	updates := map[string]interface{}{"iteration_id": p.IterationID}
-	if _, err := w.store.UpdateIssue(tx, p.IssueID, updates, p.ExpectedVersion); err != nil {
+	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
-	issue, err := w.store.GetIssue(tx, p.IssueID)
+	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
-		return nil, proto.ErrNotFound("issue", p.IssueID)
+		return nil, proto.ErrNotFound("issue", issueID)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "change_iteration",
@@ -1069,15 +1117,21 @@ func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage, actorID str
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	for _, lid := range p.LabelIDs {
-		if err := w.store.AssignLabel(tx, p.IssueID, lid); err != nil {
+		if err := w.store.AssignLabel(tx, issueID, lid); err != nil {
 			return nil, toRPC(err)
 		}
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "add_label",
@@ -1095,15 +1149,21 @@ func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage, actorID s
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	for _, lid := range p.LabelIDs {
-		if err := w.store.UnassignLabel(tx, p.IssueID, lid); err != nil {
+		if err := w.store.UnassignLabel(tx, issueID, lid); err != nil {
 			return nil, toRPC(err)
 		}
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "remove_label",
@@ -1121,7 +1181,18 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID s
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	wouldCycle, _, err := CheckCycle(tx, p.BlockingIssueID, p.BlockedIssueID, DefaultDepthCap)
+	blocking, rpcErr := w.loadIssue(tx, p.BlockingIssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	blocked, rpcErr := w.loadIssue(tx, p.BlockedIssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	blockingID := blocking.ID
+	blockedID := blocked.ID
+
+	wouldCycle, _, err := CheckCycle(tx, blockingID, blockedID, DefaultDepthCap)
 	if err != nil {
 		var rpcErr *proto.RPCError
 		if errors.As(err, &rpcErr) {
@@ -1130,15 +1201,15 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID s
 		return nil, proto.ErrInternal(err.Error())
 	}
 	if wouldCycle {
-		return nil, proto.ErrCycleDetected(p.BlockingIssueID, p.BlockedIssueID)
+		return nil, proto.ErrCycleDetected(blockingID, blockedID)
 	}
-	if err := w.store.AddDependency(tx, p.BlockingIssueID, p.BlockedIssueID); err != nil {
+	if err := w.store.AddDependency(tx, blockingID, blockedID); err != nil {
 		return nil, toRPC(err)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
-		IssueID:   &p.BlockedIssueID,
+		IssueID:   &blockedID,
 		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "add_dependency",
@@ -1148,8 +1219,8 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID s
 		return nil, rpcErr
 	}
 	return reply(map[string]string{
-		"blocking_issue_id": p.BlockingIssueID,
-		"blocked_issue_id":  p.BlockedIssueID,
+		"blocking_issue_id": blockingID,
+		"blocked_issue_id":  blockedID,
 	})
 }
 
@@ -1158,13 +1229,24 @@ func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage, actorI
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if err := w.store.RemoveDependency(tx, p.BlockingIssueID, p.BlockedIssueID); err != nil {
+	blocking, rpcErr := w.loadIssue(tx, p.BlockingIssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	blocked, rpcErr := w.loadIssue(tx, p.BlockedIssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	blockingID := blocking.ID
+	blockedID := blocked.ID
+
+	if err := w.store.RemoveDependency(tx, blockingID, blockedID); err != nil {
 		return nil, toRPC(err)
 	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
-		IssueID:   &p.BlockedIssueID,
+		IssueID:   &blockedID,
 		ActorID:   actorID,
 		Scope:     "issue",
 		EventType: "remove_dependency",
@@ -1184,6 +1266,12 @@ func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage, actorID stri
 	if p.IssueID == "" {
 		return nil, proto.ErrValidation("issue_id", "required")
 	}
+	issue, rpcErr := w.loadIssue(tx, p.IssueID, false)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	issueID := issue.ID
+
 	if p.AuthorID == "" {
 		return nil, proto.ErrValidation("author_id", "required")
 	}
@@ -1197,7 +1285,7 @@ func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage, actorID stri
 	id := NewUUIDv7()
 	comment := &proto.IssueComment{
 		ID:        id,
-		IssueID:   p.IssueID,
+		IssueID:   issueID,
 		AuthorID:  p.AuthorID,
 		Body:      p.Body,
 		Version:   1,
@@ -1209,7 +1297,7 @@ func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage, actorID stri
 	}
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),
-		IssueID:      &p.IssueID,
+		IssueID:      &issueID,
 		ActorID:      actorID,
 		Scope:        "issue",
 		EventType:    "add_comment",

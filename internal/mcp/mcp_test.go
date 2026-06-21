@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/toman92/beart/internal/client"
@@ -16,6 +17,7 @@ func TestRegisterTools_AllTools(t *testing.T) {
 		"create_project",
 		"list_projects",
 		"get_project",
+		"update_project",
 		"create_issue",
 		"update_issue",
 		"update_issue_state",
@@ -30,8 +32,12 @@ func TestRegisterTools_AllTools(t *testing.T) {
 		"update_comment",
 		"list_comments",
 		"manage_labels",
+		"list_labels",
+		"update_label",
 		"list_iterations",
+		"get_iteration",
 		"create_iteration",
+		"update_iteration",
 		"list_activities",
 		"create_label",
 		"delete_label",
@@ -143,32 +149,32 @@ func TestToolSchemas_RequiredFields(t *testing.T) {
 			required: []string{"project_id", "name", "start_date", "end_date"},
 		},
 		{
-			name:          "get_project",
-			required:      []string{"project_id"},
+			name:     "get_project",
+			required: []string{"project_id"},
 		},
 		{
-			name:          "create_label",
-			required:      []string{"project_id", "name", "color"},
+			name:     "create_label",
+			required: []string{"project_id", "name", "color"},
 		},
 		{
-			name:          "delete_label",
-			required:      []string{"label_id"},
+			name:     "delete_label",
+			required: []string{"label_id"},
 		},
 		{
-			name:          "delete_project",
-			required:      []string{"project_id"},
+			name:     "delete_project",
+			required: []string{"project_id"},
 		},
 		{
-			name:          "delete_issue",
-			required:      []string{"issue_id"},
+			name:     "delete_issue",
+			required: []string{"issue_id"},
 		},
 		{
-			name:          "delete_iteration",
-			required:      []string{"iteration_id"},
+			name:     "delete_iteration",
+			required: []string{"iteration_id"},
 		},
 		{
-			name:          "delete_comment",
-			required:      []string{"comment_id"},
+			name:     "delete_comment",
+			required: []string{"comment_id"},
 		},
 	}
 
@@ -238,10 +244,10 @@ func TestErrorMapping_NoCursorOnNonListTools(t *testing.T) {
 
 func TestErrorMapping_BusinessErrorsToIsError(t *testing.T) {
 	tests := []struct {
-		name     string
-		code     int
-		message  string
-		data     any
+		name    string
+		code    int
+		message string
+		data    any
 	}{
 		{"validation", proto.CodeValidation, "title too long", map[string]any{"field": "title", "reason": "exceeds 512 chars"}},
 		{"not_found", proto.CodeNotFound, "issue not found", map[string]any{"entity": "issue", "id": "abc"}},
@@ -273,21 +279,33 @@ func TestErrorMapping_BusinessErrorsToIsError(t *testing.T) {
 				t.Fatalf("expected 1 content block, got %d", len(result.Content))
 			}
 			if result.Content[0].Type != "text" {
-				t.Errorf("first block should be text, got %s", result.Content[0].Type)
+				t.Errorf("block should be text, got %s", result.Content[0].Type)
+			}
+			if !strings.Contains(result.Content[0].Text, `"code":`) {
+				t.Error("expected structured JSON payload in text block")
 			}
 		})
 	}
 }
 
-func TestErrorMapping_InternalErrorReturnsNil(t *testing.T) {
+func TestErrorMapping_InternalErrorStructured(t *testing.T) {
 	ce := &client.ClientError{
 		Code:    proto.CodeInternal,
 		Message: "internal error",
 		Data:    map[string]any{"trace_id": "abc123"},
 	}
-	result := businessErrorResult(ce)
+	result := mapDaemonError("test.method", ce)
 	if result == nil {
-		t.Error("expected non-nil result for CodeInternal")
+		t.Fatal("expected structured result for CodeInternal")
+	}
+	if !result.IsError {
+		t.Error("expected IsError=true")
+	}
+	if len(result.Content) != 1 {
+		t.Fatalf("expected 1 content block, got %d", len(result.Content))
+	}
+	if !strings.Contains(result.Content[0].Text, `"trace_id"`) {
+		t.Error("expected structured JSON payload in text block")
 	}
 }
 
@@ -502,18 +520,45 @@ func TestInitializeResult(t *testing.T) {
 	}
 }
 
+func TestToolCapabilityFiltering(t *testing.T) {
+	s := NewServer()
+	RegisterTools(s)
+
+	agentCaps := proto.DefaultAgentCapabilities()
+	visible := 0
+	for _, tool := range s.tools {
+		if tool.CapabilityMethod == "" || agentCaps.IsAllowed(tool.CapabilityMethod) {
+			visible++
+		}
+	}
+	if visible >= len(s.tools) {
+		t.Fatalf("expected some tools hidden for default agent, visible=%d total=%d", visible, len(s.tools))
+	}
+
+	hidden := map[string]bool{}
+	for name, tool := range s.tools {
+		if tool.CapabilityMethod != "" && !agentCaps.IsAllowed(tool.CapabilityMethod) {
+			hidden[name] = true
+		}
+	}
+	for _, name := range []string{"create_project", "delete_issue", "delete_project"} {
+		if !hidden[name] {
+			t.Errorf("expected %s to be hidden for default agent", name)
+		}
+	}
+	for _, name := range []string{"list_issues", "create_issue", "update_issue_state"} {
+		if hidden[name] {
+			t.Errorf("expected %s to remain visible for default agent", name)
+		}
+	}
+}
+
 func TestListToolsResult(t *testing.T) {
 	s := NewServer()
 	RegisterTools(s)
 
-	tools := make([]ToolDefinition, 0, len(s.tools))
-	for _, tool := range s.tools {
-		tools = append(tools, tool.Definition)
-	}
-
-	result := ListToolsResult{Tools: tools}
-	if len(result.Tools) != 26 {
-		t.Errorf("expected 26 tools, got %d", len(result.Tools))
+	if len(s.tools) != 31 {
+		t.Errorf("expected 31 registered tools, got %d", len(s.tools))
 	}
 }
 

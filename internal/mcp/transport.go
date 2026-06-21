@@ -18,10 +18,20 @@ type Transport struct {
 }
 
 func NewTransport() *Transport {
+	writers := []io.Writer{os.Stderr}
+	if path := os.Getenv("BEART_MCP_LOG"); path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[beart-mcp] warning: cannot open BEART_MCP_LOG %q: %v\n", path, err)
+		} else {
+			writers = append(writers, f)
+			fmt.Fprintf(os.Stderr, "[beart-mcp] logging to %s (and stderr)\n", path)
+		}
+	}
 	return &Transport{
 		reader: bufio.NewScanner(os.Stdin),
 		writer: os.Stdout,
-		logger: log.New(os.Stderr, "[beart-mcp] ", log.LstdFlags),
+		logger: log.New(io.MultiWriter(writers...), "[beart-mcp] ", log.LstdFlags),
 	}
 }
 

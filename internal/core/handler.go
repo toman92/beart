@@ -35,8 +35,10 @@ func readDB(db *DB) *sql.DB {
 }
 
 func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
-	if !rc.Actor.Capabilities.IsAllowed(req.Method) {
-		return nil, proto.ErrCapabilityDenied(req.Method, rc.Actor.ID)
+	if req.Method != proto.MethodSessionPing && req.Method != proto.MethodSessionBye {
+		if !rc.Actor.Capabilities.IsAllowed(req.Method) {
+			return nil, proto.ErrCapabilityDenied(req.Method, rc.Actor.ID)
+		}
 	}
 	switch req.Method {
 	case proto.MethodSessionHello:
@@ -501,5 +503,3 @@ func (h *CoreHandler) handleAgentUpdate(ctx context.Context, rc proto.RequestCon
 		Enabled: actor.Enabled,
 	})
 }
-
-

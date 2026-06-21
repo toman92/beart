@@ -30,8 +30,6 @@ func mapDaemonError(method string, err error) *ToolResult {
 	}
 
 	switch ce.Code {
-	case proto.CodeInternal:
-		return nil
 	case proto.CodeProtocolVersion:
 		return nil
 	default:
@@ -41,15 +39,19 @@ func mapDaemonError(method string, err error) *ToolResult {
 
 func businessErrorResult(ce *client.ClientError) *ToolResult {
 	name := errorName(ce.Code)
-	b, _ := json.MarshalIndent(map[string]any{
+	payload := map[string]any{
 		"code":    ce.Code,
 		"name":    name,
 		"message": ce.Message,
 		"data":    ce.Data,
-	}, "", "  ")
+	}
+	payloadJSON, _ := json.Marshal(payload)
 	return &ToolResult{
 		Content: []ContentBlock{
-			{Type: "text", Text: fmt.Sprintf("%s: %s\n%s", name, ce.Message, string(b))},
+			{
+				Type: "text",
+				Text: fmt.Sprintf("%s: %s\n%s", name, ce.Message, string(payloadJSON)),
+			},
 		},
 		IsError: true,
 	}

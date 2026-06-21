@@ -343,6 +343,64 @@ func TestCapabilityDenied(t *testing.T) {
 	wg.Wait()
 }
 
+func TestAgentSessionPingAllowed(t *testing.T) {
+	handler := newMockHandler()
+	agentToken := "bt_agenttoken789"
+	agentHash := hashToken(agentToken)
+	agentActor := proto.Actor{
+		ID:           "agent-3",
+		Name:         "testagent3",
+		Kind:         proto.ActorKindAgent,
+		Capabilities: proto.DefaultAgentCapabilities(),
+		Enabled:      true,
+	}
+
+	validator := testValidator(map[string]proto.Actor{agentHash: agentActor})
+
+	client, server := net.Pipe()
+	s := &Server{
+		handler:        handler,
+		tokenValidator: validator,
+		limits:         DefaultLimits(),
+		conns:          make(map[*connection]struct{}),
+		ctx:            context.Background(),
+	}
+
+	conn := newConnection(s, server)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		conn.handle()
+	}()
+
+	helloReq := proto.Request{
+		JSONRPC: "2.0",
+		Method:  proto.MethodSessionHello,
+		Params:  mustMarshalJSON(proto.SessionHelloParams{ProtocolVersion: 1, Client: proto.ClientInfo{Name: "test", Version: "0.1.0"}, Token: agentToken}),
+		ID:      json.RawMessage(`1`),
+	}
+	sendRequest(client, helloReq)
+	readResponse(client)
+
+	pingReq := proto.Request{
+		JSONRPC: "2.0",
+		Method:  proto.MethodSessionPing,
+		ID:      json.RawMessage(`2`),
+	}
+	sendRequest(client, pingReq)
+
+	resp := readResponse(client)
+	if resp.Error != nil {
+		t.Fatalf("expected session.ping allowed for default agent, got error: %+v", resp.Error)
+	}
+
+	client.Close()
+	server.Close()
+	wg.Wait()
+}
+
 func TestSubscribeAndNotify(t *testing.T) {
 	handler := newMockHandler()
 	userToken := "bt_usertoken"
