@@ -90,3 +90,39 @@ func TestReadLoopContinuesAfterParseError(t *testing.T) {
 		t.Fatalf("expected ping result in stdout, got %q", out)
 	}
 }
+
+// TestInitializeWithoutDaemon verifies initialize returns success even when the
+// daemon socket is unavailable, so the host stdio session stays alive for retries.
+func TestInitializeWithoutDaemon(t *testing.T) {
+	var stdout bytes.Buffer
+	s := &Server{
+		transport: &Transport{
+			writer: &stdout,
+			logger: log.New(io.Discard, "", 0),
+		},
+		tools:      make(map[string]*RegisteredTool),
+		token:      "bt_test",
+		socketPath: "/nonexistent/beart.sock",
+	}
+
+	req := &proto.Request{
+		JSONRPC: "2.0",
+		Method:  "initialize",
+		ID:      json.RawMessage(`1`),
+		Params:  json.RawMessage(`{"protocolVersion":"2024-11-05"}`),
+	}
+	if err := s.handleRequest(req); err != nil {
+		t.Fatalf("handleRequest: %v", err)
+	}
+
+	var resp proto.Response
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v (%q)", err, stdout.String())
+	}
+	if resp.Error != nil {
+		t.Fatalf("initialize should succeed without daemon: %+v", resp.Error)
+	}
+	if resp.Result == nil {
+		t.Fatal("expected initialize result")
+	}
+}

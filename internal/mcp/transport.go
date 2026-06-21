@@ -93,7 +93,7 @@ func (t *Transport) WriteResponse(resp proto.Response) error {
 	}
 	data = append(data, '\n')
 	if _, err := t.writer.Write(data); err != nil {
-		return fmt.Errorf("write response: %w", err)
+		return fmt.Errorf("write response (host may have disconnected): %w", err)
 	}
 	return nil
 }

@@ -122,11 +122,13 @@ Built-in defenses (daemon layer):
 1. **Keepalive** — `session.ping` every 90s (under the 5-minute daemon idle timeout).
 2. **Reconnect** — transparent reconnect + single retry on connection errors (`broken pipe`,
    EOF, reset).
-3. **Initialize probe** — verifies daemon connectivity on each MCP session start.
-4. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
+3. **Initialize probe** — tries daemon connectivity on session start; initialize still succeeds if daemon is briefly down (retries on tool calls).
+4. **Lazy daemon connect** — process starts without requiring daemon; connect retries with backoff instead of exiting (BRT-72).
+5. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
 5. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
    does not exit (see BRT-71).
-6. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
+6. **Request logging** — every MCP method logged when `BEART_MCP_LOG` is set (includes version + pid at startup).
+7. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
 
 Install rule: **`beart-mcp` must be the compiled Go binary** on PATH or an absolute path.
 Do not wrap it in shell scripts (breaks upgrades, stale processes, and error handling).
@@ -152,6 +154,8 @@ Optional: set `BEART_MCP_LOG=/path/to/log` in the host env block. Logs go to std
 | `daemon connection lost, reconnecting...` | UDS dropped; auto-reconnect in progress |
 | `invalid JSON-RPC request` | Bad stdin frame skipped; session continues (post BRT-71) |
 | `unknown method: ping` | **Stale binary** — rebuild and restart MCP in the host |
+| `starting beart-mcp server version=` | Confirms which binary/pid is running; check after upgrades |
+| `daemon connect attempt` | Daemon was down at tool call; retries in progress |
 | `tool … business_error` | Daemon rejected the call (validation, version conflict, etc.) — not a disconnect |
 
 For `update_issue_state` / `update_issue` version conflicts, call `get_issue` first and pass

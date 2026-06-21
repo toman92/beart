@@ -17,6 +17,8 @@ import (
 const (
 	daemonKeepaliveInterval = 90 * time.Second
 	daemonPingTimeout       = 10 * time.Second
+	daemonConnectAttempts   = 5
+	daemonConnectBackoff    = 200 * time.Millisecond
 )
 
 type Server struct {
@@ -41,7 +43,7 @@ func NewServer() *Server {
 }
 
 func (s *Server) Run() error {
-	s.transport.Log("starting beart-mcp server")
+	s.transport.Log("starting beart-mcp server version=%s pid=%d", ServerVersion, os.Getpid())
 	defer s.Close()
 
 	token := os.Getenv("BEART_AGENT_TOKEN")
@@ -61,21 +63,16 @@ func (s *Server) Run() error {
 	s.token = token
 	s.socketPath = socketPath
 
-	if err := s.connect(); err != nil {
-		return err
-	}
-	s.startKeepalive()
-
 	RegisterTools(s)
 	s.resources = NewResourcesHandler(s)
 
-	s.transport.Log("connected to daemon, waiting for MCP requests")
+	s.transport.Log("waiting for MCP requests (daemon connect is lazy)")
 
 	for {
 		req, err := s.transport.ReadRequest()
 		if err != nil {
 			if err == io.EOF {
-				s.transport.Log("stdin closed, shutting down")
+				s.transport.Log("stdin closed, shutting down pid=%d", os.Getpid())
 				return nil
 			}
 			var parseErr *ParseRequestError
@@ -97,12 +94,14 @@ func (s *Server) Run() error {
 		}
 
 		if req.IsNotification() {
+			s.transport.Log("notification: %s", req.Method)
 			s.handleNotification(req)
 			continue
 		}
 
+		s.transport.Log("request: %s id=%s", req.Method, string(req.ID))
 		if err := s.handleRequest(req); err != nil {
-			s.transport.Log("handle request: %v", err)
+			s.transport.Log("handle request %s: %v", req.Method, err)
 		}
 	}
 }
@@ -112,6 +111,11 @@ func (s *Server) handleNotification(req *proto.Request) {
 	case "notifications/initialized":
 		s.transport.Log("MCP initialized")
 		s.ready = true
+	case "notifications/cancelled":
+		// Host cancelled an in-flight request; no response required.
+		s.transport.Log("request cancelled by host")
+	case "notifications/progress":
+		// Progress updates from host; ignore.
 	default:
 		s.transport.Log("unknown notification: %s", req.Method)
 	}
@@ -148,7 +152,8 @@ func (s *Server) handlePing(ctx context.Context, req *proto.Request) error {
 
 func (s *Server) handleInitialize(ctx context.Context, req *proto.Request) error {
 	if err := s.ensureDaemonConnection(ctx); err != nil {
-		return s.transport.WriteError(req.ID, MCPCodeInternalError, fmt.Sprintf("daemon unavailable: %v", err), nil)
+		// Do not fail initialize — keep the stdio session alive so the host can retry.
+		s.transport.Log("daemon unavailable at initialize: %v", err)
 	}
 
 	var params InitializeParams
@@ -243,8 +248,10 @@ func (s *Server) connect() error {
 		return fmt.Errorf("failed to connect to local tracker daemon at %s: %w\nPlease ensure the daemon is running using 'beartd daemon' or 'systemctl --user start beart-daemon'", s.socketPath, err)
 	}
 
+	hadClient := false
 	s.clientMu.Lock()
 	old := s.client
+	hadClient = old != nil
 	s.client = cl
 	s.clientMu.Unlock()
 
@@ -254,16 +261,40 @@ func (s *Server) connect() error {
 	} else {
 		s.transport.Log("connected to daemon at %s", s.socketPath)
 	}
+	if !hadClient {
+		s.startKeepalive()
+	}
 	return nil
+}
+
+func (s *Server) connectWithRetry(ctx context.Context) error {
+	backoff := daemonConnectBackoff
+	var lastErr error
+	for attempt := 1; attempt <= daemonConnectAttempts; attempt++ {
+		if err := s.connect(); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		if attempt == daemonConnectAttempts {
+			break
+		}
+		s.transport.Log("daemon connect attempt %d/%d failed: %v", attempt, daemonConnectAttempts, lastErr)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < 2*time.Second {
+			backoff *= 2
+		}
+	}
+	return lastErr
 }
 
 func (s *Server) reconnect() error {
 	s.transport.Log("daemon connection lost, reconnecting...")
-	if err := s.connect(); err != nil {
-		return err
-	}
-	s.startKeepalive()
-	return nil
+	return s.connectWithRetry(context.Background())
 }
 
 func (s *Server) startKeepalive() {
@@ -322,6 +353,13 @@ func (s *Server) pingDaemon(ctx context.Context) error {
 
 // ensureDaemonConnection verifies the daemon socket is alive and reconnects if needed.
 func (s *Server) ensureDaemonConnection(ctx context.Context) error {
+	s.clientMu.Lock()
+	hasClient := s.client != nil
+	s.clientMu.Unlock()
+	if !hasClient {
+		return s.connectWithRetry(ctx)
+	}
+
 	err := s.pingDaemon(ctx)
 	if err == nil {
 		return nil
