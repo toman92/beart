@@ -129,9 +129,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
 pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char('a') => {
-            app.view = View::AllIssues;
-            app.quick_filters = crate::app::QuickFilter::default();
-            app.apply_filter_and_refetch();
+            app.reset_to_all_issues(true, "All issues");
             true
         }
         KeyCode::Char('p') => {
@@ -190,9 +188,7 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
 pub fn handle_f_leader(app: &mut App, key: KeyEvent, f_state_pending: &mut bool) -> bool {
     match key.code {
         KeyCode::Char('x') => {
-            app.quick_filters = crate::app::QuickFilter::default();
-            app.set_status("Filters cleared".into());
-            app.apply_filter_and_refetch();
+            app.reset_to_all_issues(true, "Filters cleared");
             true
         }
         KeyCode::Char('s') => {
