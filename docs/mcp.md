@@ -19,7 +19,7 @@
 - Targets the **current stable MCP spec** at release time; the negotiated protocol
   version is pinned in server capabilities.
 
-### Host config example (Claude Desktop style)
+### Host config example (Claude Desktop / Cursor)
 
 ```json
 {
@@ -34,6 +34,31 @@
   }
 }
 ```
+
+Generate with `beart mcp config --token bt_...`.
+
+### Host config example (Kilo Code)
+
+Kilo uses a different schema — see [Kilo MCP docs](https://kilo.ai/docs/automate/mcp/using-in-kilo-code):
+
+```json
+{
+  "mcp": {
+    "beart": {
+      "type": "local",
+      "command": ["/home/user/.local/bin/beart-mcp"],
+      "environment": {
+        "BEART_AGENT_TOKEN": "REDACTED",
+        "BEART_SOCKET_PATH": "/run/user/1000/local-tracker/core.sock"
+      },
+      "enabled": true,
+      "timeout": 10000
+    }
+  }
+}
+```
+
+Generate with `beart mcp config --token bt_... --format kilo`. Common Kilo UI issues (cannot toggle server on, command/env not visible) are caused by using a string `command` or `env` instead of `command` array + `environment`.
 
 ## 2. Exposed primitives (v1)
 
@@ -55,6 +80,7 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `create_project` | Create a project (name, identifier[2-5], description) |
 | `list_projects` | List projects (paginated, filter deleted) |
 | `get_project` | Get a project by id or identifier |
+| `update_project` | Update project name, description, auto-complete settings |
 | `create_issue` | Create an issue (project, title, description, state?, parent_id?, iteration_id?, priority?, assignee_id?, due_date?, labels?) |
 | `update_issue` | Update issue fields (expected_version?, idempotency_key?) |
 | `update_issue_state` | Transition state (blocker-checked) |
@@ -69,14 +95,33 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `update_comment` | Update a comment (expected_version?) |
 | `list_comments` | Paginated comments for an issue |
 | `manage_labels` | Add/remove labels on an issue (or create label) |
+| `list_labels` | List labels (optionally by project) |
+| `update_label` | Update label name or color |
 | `list_iterations` | List iterations for a project |
+| `get_iteration` | Get an iteration by ID |
 | `create_iteration` | Create an iteration (name, start, end) |
+| `update_iteration` | Update iteration name or dates |
 | `list_activities` | Paginated audit history (by issue or global) |
 
 > Capability enforcement: the **daemon** is the source of truth (per token). The MCP
-> server exposes all standard tools and maps a denied call to an MCP error
-> (`E_CAPABILITY_DENIED`). Roadmap: capability-aware tool listing (hide disallowed
-> tools) for nicer agent UX.
+> server filters `tools/list` and `tools/call` by capability; denied calls return
+> `E_CAPABILITY_DENIED`. Admin/user tokens with `allow: ["*"]` see all 31 tools.
+
+### Connection resilience
+
+`beart-mcp` must stay connected to the daemon over UDS while the MCP host may idle for
+minutes between tool calls. Built-in defenses:
+
+1. **Keepalive** — `session.ping` every 90s (under the 5-minute daemon idle timeout).
+2. **Reconnect** — transparent reconnect + single retry on connection errors (`broken pipe`,
+   EOF, reset).
+3. **Initialize probe** — verifies daemon connectivity on each MCP session start.
+4. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
+
+Install rule: **`beart-mcp` must be the compiled Go binary** on PATH or an absolute path.
+Do not wrap it in shell scripts (breaks upgrades, stale processes, and error handling).
+
+Optional: set `BEART_MCP_LOG=/path/to/log` in the host env block. Logs go to stderr and the file (0600). Records startup, tool calls (with duration), reconnects, and daemon RPC failures. See `docs/usage.md` § Diagnostics & logging.
 
 ### `get_issue` result shape (D-18)
 

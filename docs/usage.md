@@ -34,6 +34,7 @@ This guide covers everything you need to use Beart: the CLI, the TUI, AI agent i
   - [Agent-assisted development](#agent-assisted-development)
 - [Backups & restore](#backups--restore)
 - [Configuration](#configuration)
+- [Diagnostics & logging](#diagnostics--logging)
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -68,7 +69,6 @@ chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
 
 # systemd unit
 mkdir -p ~/.config/systemd/user
-mkdir -p ~/.config/systemd/user
 cp deploy/systemd/beart-daemon.service deploy/systemd/beart-daemon.socket ~/.config/systemd/user/
 
 # Initialize + start
@@ -91,6 +91,17 @@ beart status
 
 The daemon runs as a systemd user unit with socket activation — it starts on first connection and has zero footprint when idle.
 
+### Quick health check
+
+After install or upgrade, run:
+
+```bash
+beart doctor
+beart doctor --token bt_xxxxxxxxxx   # also verify an agent token
+```
+
+`beart doctor` checks config, database, socket, daemon reachability, `beart-mcp` binary, and (optionally) agent authentication. Fix any `[FAIL]` items before connecting an MCP host.
+
 ### Where files live
 
 | Path | Purpose |
@@ -105,6 +116,8 @@ The daemon runs as a systemd user unit with socket activation — it starts on f
 ## The CLI
 
 The `beart` CLI is the primary interface for scripting, automation, and quick operations. Every command accepts `--json` for machine-readable output.
+
+**Issue and project IDs**: most commands accept either a UUID or a human-readable key/identifier (e.g. `ENG-104`, `BRT-47`, project identifier `ENG`). Prefer keys in daily use; UUIDs are required only when the key is ambiguous.
 
 ### Global flags
 
@@ -440,7 +453,22 @@ beart agent revoke <agent-id>
 
 ### Connecting an agent
 
-Add the MCP server to your MCP host's configuration. For Claude Desktop (`~/.config/Claude/claude_desktop_config.json`):
+**Prerequisites** (same for every MCP host — Cursor, Claude Desktop, Cline, Kilo, VS Code, etc.):
+
+1. **Daemon running** — `systemctl --user start beart-daemon` or `beartd daemon`
+2. **`beart-mcp` on PATH** — a compiled binary, not a shell wrapper (see Troubleshooting)
+3. **Agent token** — minted with `beart agent add <name>`
+
+Verify everything before configuring an agent:
+
+```bash
+beart doctor                              # daemon + socket + beart-mcp binary
+beart doctor --token bt_xxxxxxxxxx        # also verify agent token auth
+beart mcp config --token bt_xxxxxxxxxx    # print ready-to-paste host config (Cursor/Claude)
+beart mcp config --token bt_... --format kilo   # Kilo Code kilo.jsonc format
+```
+
+Add the MCP server to your host's configuration. For Claude Desktop (`~/.config/Claude/claude_desktop_config.json`):
 
 ```json
 {
@@ -456,9 +484,57 @@ Add the MCP server to your MCP host's configuration. For Claude Desktop (`~/.con
 }
 ```
 
-For Kilo, Cline, or other MCP hosts, use the same `command` + `env` structure per their documentation.
+For **Cursor** (`~/.cursor/mcp.json`), use the same structure. For other MCP hosts, use the same `command` + `env` keys per their docs.
 
-The socket path defaults to `$XDG_RUNTIME_DIR/local-tracker/core.sock`. If the daemon isn't running, dialing the socket triggers systemd socket activation.
+For **Kilo Code** ([MCP docs](https://kilo.ai/docs/automate/mcp/using-in-kilo-code)), use `beart mcp config --format kilo` and merge into `~/.config/kilo/kilo.jsonc` or `.kilo/kilo.jsonc`. Kilo requires:
+
+- `"type": "local"`
+- `"command": ["/path/to/beart-mcp"]` — an **array**, not a string
+- `"environment": { ... }` — not `"env"`
+
+If Kilo shows the server but you cannot toggle it on or edit command/env in the UI, the config format is usually wrong (string command or `env` instead of `environment`).
+
+The socket path defaults to `$XDG_RUNTIME_DIR/local-tracker/core.sock`. Set `BEART_SOCKET_PATH` explicitly if your runtime dir differs.
+
+Optional MCP debug logging — add to the host `env` (Cursor/Claude) or `environment` (Kilo) block:
+
+```json
+"BEART_MCP_LOG": "/tmp/beart-mcp.log"
+```
+
+Logs go to **stderr and the file** (0600). Every tool call, reconnect, and daemon RPC failure is recorded with duration. Useful when an agent host shows "connected" but tools fail silently.
+
+**After upgrading `beart-mcp`**, restart the MCP server in your host (Cursor: MCP settings → Restart; Claude: restart app). Hosts often keep the old subprocess alive across IDE reloads.
+
+### MCP reliability (built-in)
+
+`beart-mcp` is designed to survive long idle periods and daemon restarts without manual intervention:
+
+| Mechanism | What it does |
+|-----------|----------------|
+| **Keepalive** | Sends `session.ping` to the daemon every 90s (daemon idle timeout is 5 min) |
+| **Auto-reconnect** | On `broken pipe` / EOF / connection reset, reconnects and retries the request once |
+| **Initialize probe** | Verifies daemon connectivity on every MCP `initialize` handshake |
+| **MCP `ping`** | Responds to host health checks (Cursor, etc.) without error spam |
+
+These are agent-agnostic — any stdio MCP host gets the same behavior.
+
+### Troubleshooting MCP
+
+See [Diagnostics & logging](#diagnostics--logging) for log locations. Quick fixes:
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `broken pipe` / `System Error: write frame` | Stale daemon connection or old `beart-mcp` process | Restart MCP server in host; run `beart doctor` |
+| Tools fail but host shows "connected" | Host cached pre-fix binary | Restart MCP server (not just window reload) |
+| `beart-mcp` is a shell script | Third-party wrapper hack | Replace with compiled binary: `go build -o ~/.local/bin/beart-mcp ./cmd/beart-mcp/` |
+| `BEART_AGENT_TOKEN not set` | Missing env in host config | Add token to `env` block; run `beart mcp config --token ...` |
+| `failed to connect to daemon` | Daemon not running | `systemctl --user start beart-daemon` |
+| `Tool not found (but listed elsewhere)` | Capability deny | Token lacks permission; use `beart agent add` with appropriate `--caps` |
+| Kilo: can't toggle server on / no command visible | Wrong config schema | Use `beart mcp config --format kilo` — needs `type`, `command` array, `environment` |
+| `-32000 internal error` on state/delete with issue key | Old daemon | Upgrade and restart `beartd`; keys must resolve to UUIDs internally |
+
+Run `beart doctor` after any install or upgrade. It checks config, database, socket, daemon, binary, and optionally your agent token.
 
 ### Agent capabilities
 
@@ -477,20 +553,25 @@ The user actor has `["*"]` (unrestricted). You can customize capabilities per ag
 
 ### What agents can do
 
-Agents have access to ~20 MCP tools:
+The MCP server registers **31 tools**. Each agent sees only the tools its token is allowed to call (capability-filtered `tools/list`). A default agent typically sees ~25 tools — destructive ops like `delete_issue` and `delete_project` are hidden unless explicitly granted.
 
-- **Projects**: `create_project`, `list_projects`, `get_project`
-- **Issues**: `create_issue`, `update_issue`, `update_issue_state`, `get_issue`, `get_issue_tree`, `list_issues`
-- **Dependencies**: `add_dependency`, `remove_dependency`, `list_dependencies`
-- **Comments**: `add_comment`, `update_comment`, `list_comments`
-- **Labels**: `manage_labels`
-- **Iterations**: `create_iteration`, `list_iterations`
-- **Search**: `search_issues`
-- **Activity**: `list_activities`
+| Category | Tools |
+|----------|-------|
+| **Projects** | `create_project`, `list_projects`, `get_project`, `update_project`, `delete_project` |
+| **Issues** | `create_issue`, `update_issue`, `update_issue_state`, `get_issue`, `get_issue_tree`, `list_issues`, `delete_issue` |
+| **Dependencies** | `add_dependency`, `remove_dependency`, `list_dependencies` |
+| **Comments** | `add_comment`, `update_comment`, `list_comments`, `delete_comment` |
+| **Labels** | `create_label`, `list_labels`, `update_label`, `delete_label`, `manage_labels` |
+| **Iterations** | `create_iteration`, `list_iterations`, `get_iteration`, `update_iteration`, `delete_iteration` |
+| **Search & audit** | `search_issues`, `list_activities` |
+
+Issue-scoped tools accept **UUID or issue key** (e.g. `BRT-47`) for `issue_id` and dependency fields.
 
 Plus MCP resources for read-only context: `beart://issue/{key}`, `beart://project/{id}`, `beart://iteration/{id}`, `beart://issue/{key}/log`, `beart://issue/{key}/comments`.
 
-**Error handling**: business errors (blocked, validation, cycle detected, not found) return as MCP tool results with `isError=true` + structured data — so an agent can programmatically branch: "if `E_BLOCKER_PENDING`, resolve the listed blockers then retry." Fatal errors (internal, transport) return as MCP JSON-RPC errors.
+**CLI-only (not exposed via MCP)**: `beart init`, `beart doctor`, `beart mcp config`, `beart agent add/list/revoke`, `beart audit verify`, `beart backup/restore`, and daemon management. These are admin/operator commands — agents use MCP tools instead.
+
+**Error handling**: business errors (blocked, validation, cycle detected, not found) return as MCP tool results with `isError=true` and structured JSON embedded in the text block — so agents can branch on error codes like `E_BLOCKER_PENDING`. Transport and internal failures return MCP JSON-RPC errors.
 
 **Multi-agent safety**: agents can use `expected_version` for optimistic concurrency (prevents lost updates when two agents edit the same issue) and `idempotency_key` for retry-safe operations (a retried create returns the original result, no duplicates).
 
@@ -647,6 +728,84 @@ See `deploy/config.toml.example` for the full annotated template.
 
 ---
 
+## Diagnostics & logging
+
+Beart has two separate logging surfaces: the **daemon** (systemd journal) and the **MCP server** (stderr + optional file). Use both when debugging.
+
+### `beart doctor`
+
+Run after install, upgrade, or when MCP/agents misbehave:
+
+```bash
+beart doctor
+beart doctor --token bt_xxxxxxxxxx
+beart doctor --json
+```
+
+Checks: config file, database, UDS socket, daemon status, `beart-mcp` binary (warns if it's a shell script), optional agent token auth, systemd unit state.
+
+### `beart mcp config`
+
+Print a ready-to-paste MCP host snippet:
+
+```bash
+beart mcp config --token bt_xxxxxxxxxx              # Cursor / Claude (mcpServers)
+beart mcp config --token bt_xxxxxxxxxx --format kilo  # Kilo Code (kilo.jsonc)
+```
+
+### Daemon logs (journald)
+
+The daemon logs structured JSON (or logfmt) to stderr, captured by systemd:
+
+```bash
+# Follow live
+journalctl --user -u beart-daemon -f
+
+# Recent errors only
+journalctl --user -u beart-daemon --since "1h ago" -p err
+
+# Filter by field (JSON format)
+journalctl --user -u beart-daemon -o json | jq 'select(.MESSAGE | contains("auth_failure"))'
+```
+
+Useful log events: `daemon_started`, `daemon_stopped`, `request` (method + actor_id + duration + error_code), `auth_success` / `auth_failure`, `chain_tamper_detected`, `backup`.
+
+Increase verbosity in `~/.config/local-tracker/config.toml`:
+
+```toml
+[logging]
+level = "debug"    # info (default) | debug | warn | error
+format = "json"    # json (default) | logfmt
+```
+
+Restart the daemon after changing log level: `systemctl --user restart beart-daemon`.
+
+### MCP server logs
+
+When `BEART_MCP_LOG` is set, `beart-mcp` writes to stderr **and** the log file:
+
+| Event | Example |
+|-------|---------|
+| Startup | `starting beart-mcp server`, `connected to daemon at ...` |
+| Tool call | `tool create_issue ok duration=12ms` or `tool update_issue_state business_error duration=8ms` |
+| Connection | `daemon connection lost, reconnecting...`, `reconnected to daemon at ...` |
+| Keepalive | `keepalive reconnect failed: ...` |
+| Daemon RPC | `daemon call issue.update_state failed: ...` |
+
+```bash
+# Tail MCP log while reproducing an issue in your agent host
+tail -f /tmp/beart-mcp.log
+```
+
+MCP stdout is reserved for the JSON-RPC protocol — never redirect stdout. Log to stderr or `BEART_MCP_LOG` only.
+
+### Audit trail vs operational logs
+
+- **Operational logs** (journald, MCP file): daemon health, auth, RPC timing, MCP tool calls. Ephemeral, for debugging.
+- **Audit trail** (`beart activity list`, HMAC chain): every mutation by user or agent. Permanent, tamper-evident. Use audit for "who changed what"; use operational logs for "why did the connection fail."
+
+---
+
 ## Troubleshooting
 
 ### Daemon won't start
@@ -697,9 +856,13 @@ beart agent add my-agent
 ### View all daemon activity
 
 ```bash
-# Live logs
+# Live logs (see Diagnostics & logging above)
 journalctl --user -u beart-daemon -f
 
-# Recent errors
-journalctl --user -u beart-daemon --since "1h ago" -p err
+# MCP tool-call log (when BEART_MCP_LOG is set)
+tail -f /tmp/beart-mcp.log
 ```
+
+### MCP tools return internal error on issue keys
+
+Fixed in current builds: issue-scoped writes now resolve keys like `BRT-47` to UUIDs before DB/audit operations. If you still see `-32000 internal error` on `beart issue state ENG-104`, upgrade `beartd` and restart the daemon.

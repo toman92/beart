@@ -131,6 +131,12 @@ func (c *connection) handleRequest(req proto.Request) {
 		}
 	}
 
+	// Session maintenance methods are always allowed for authenticated connections.
+	if req.Method == proto.MethodSessionPing || req.Method == proto.MethodSessionBye {
+		c.dispatch(req)
+		return
+	}
+
 	if !c.getActor().Capabilities.IsAllowed(req.Method) {
 		errResp := proto.NewErrorResponse(req.ID, proto.ErrCapabilityDenied(req.Method, c.getActor().ID))
 		c.sendResponse(errResp)
@@ -143,10 +149,6 @@ func (c *connection) handleRequest(req proto.Request) {
 	}
 	if req.Method == proto.MethodUnsubscribe {
 		c.handleUnsubscribe(req)
-		return
-	}
-	if req.Method == proto.MethodSessionBye || req.Method == proto.MethodSessionPing {
-		c.dispatch(req)
 		return
 	}
 

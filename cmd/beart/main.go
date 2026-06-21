@@ -43,6 +43,10 @@ func main() {
 		handleDaemon(args[1:], jsonOut)
 	case "status":
 		handleStatus(args[1:], jsonOut)
+	case "doctor":
+		handleDoctor(args[1:], jsonOut)
+	case "mcp":
+		handleMcp(args[1:], jsonOut)
 	case "backup":
 		handleBackup(args[1:], jsonOut)
 	case "restore":
@@ -101,6 +105,8 @@ Management:
   init [--systemd] [--force]    First-run bootstrap
   daemon                        Run daemon in foreground (delegates to beartd)
   status                        Daemon health/status
+  doctor [--token <bt_...>]     Verify install + daemon + MCP readiness
+  mcp config [--token <bt_...>] [--format cursor|kilo]  Print MCP host config JSON
   backup                        Manual online backup trigger
   restore <snapshot>            Restore from snapshot (warn, copy, restart)
   migrate                       Run pending migrations
@@ -519,6 +525,8 @@ func handleAgentAdd(args []string, jsonOut bool) {
 	fmt.Printf("Agent %q created (ID: %s)\n", result.Name, result.ID)
 	fmt.Printf("Token: %s\n", result.Token)
 	fmt.Println("WARNING: This token will NOT be shown again. Store it securely.")
+	fmt.Println()
+	printMCPConfigHint(result.Token)
 }
 
 func handleAgentList(args []string, jsonOut bool) {

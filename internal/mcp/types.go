@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-
 )
 
 const (
@@ -32,8 +31,9 @@ type ToolDefinition struct {
 type ToolHandler func(ctx context.Context, s *Server, args map[string]any) *ToolResult
 
 type RegisteredTool struct {
-	Definition ToolDefinition
-	Handler    ToolHandler
+	Definition       ToolDefinition
+	Handler          ToolHandler
+	CapabilityMethod string // daemon RPC method used for capability gating; empty means always available
 }
 
 type ResourceTemplate struct {
@@ -60,9 +60,9 @@ type ResourceReadResult struct {
 }
 
 type InitializeResult struct {
-	ProtocolVersion string          `json:"protocolVersion"`
-	Capabilities    ServerCaps      `json:"capabilities"`
-	ServerInfo      ServerInfo      `json:"serverInfo"`
+	ProtocolVersion string     `json:"protocolVersion"`
+	Capabilities    ServerCaps `json:"capabilities"`
+	ServerInfo      ServerInfo `json:"serverInfo"`
 }
 
 type ServerCaps struct {
