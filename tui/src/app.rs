@@ -2,6 +2,7 @@ use crate::client::{Client, NotificationEnvelope};
 use crate::proto;
 use anyhow::Result;
 use ratatui::widgets::ListState;
+use std::collections::HashMap;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +78,8 @@ pub struct App {
     pub projects: Vec<proto::Project>,
     pub iterations: Vec<proto::Iteration>,
     pub labels: Vec<proto::Label>,
+    /// Actor UUID → display name (users and agents).
+    pub actors: HashMap<String, String>,
     pub selected_issue_idx: usize,
     pub sidebar_selected: usize,
     pub issue_list_state: ListState,
@@ -232,6 +235,7 @@ impl App {
             projects: Vec::new(),
             iterations: Vec::new(),
             labels: Vec::new(),
+            actors: HashMap::new(),
             selected_issue_idx: 0,
             sidebar_selected: 0,
             issue_list_state: ListState::default(),
@@ -366,6 +370,36 @@ impl App {
         Ok(())
     }
 
+    pub fn fetch_actors(&mut self) -> Result<()> {
+        let params = proto::AgentListParams {
+            page: proto::PageRequest {
+                limit: 200,
+                cursor: None,
+                sort: None,
+                order: None,
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::AgentResult> = self
+            .client
+            .call_typed(proto::METHOD_AGENT_LIST, Some(params_value))?;
+        self.actors = result
+            .items
+            .into_iter()
+            .map(|a| (a.id, a.name))
+            .collect();
+        Ok(())
+    }
+
+    /// Display name for an actor id; falls back to a short id prefix.
+    pub fn actor_display_name(&self, id: &str) -> String {
+        self.actors
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| abbreviate_actor_id(id))
+    }
+
     #[allow(dead_code)]
     pub fn search_issues(&mut self, query: &str) -> Result<()> {
         self.loading = true;
@@ -393,6 +427,7 @@ impl App {
 
     pub fn refresh(&mut self) {
         let _ = self.fetch_projects();
+        let _ = self.fetch_actors();
         let _ = self.fetch_all_issues();
         let _ = self.fetch_iterations();
         let _ = self.fetch_labels();
@@ -461,6 +496,14 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+fn abbreviate_actor_id(id: &str) -> String {
+    if id.len() > 8 {
+        id[..8].to_string()
+    } else {
+        id.to_string()
     }
 }
 
