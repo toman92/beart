@@ -151,7 +151,7 @@ type daemonConfig struct {
 }
 
 type securityConfig struct {
-	Token     string `toml:"token"`
+	UserToken string `toml:"user_token"`
 	HMACKey   string `toml:"hmac_key"`
 	InstallID string `toml:"install_id"`
 }
@@ -233,8 +233,8 @@ func parseConfig(r io.Reader) (*Config, error) {
 			}
 		case "security":
 			switch key {
-			case "token":
-				cfg.Security.Token = val
+			case "user_token":
+				cfg.Security.UserToken = val
 			case "hmac_key":
 				cfg.Security.HMACKey = val
 			case "install_id":
@@ -254,7 +254,7 @@ socket_path = "%s"
 data_dir = "%s"
 
 [security]
-token = "%s"
+user_token = "%s"
 hmac_key = "%s"
 install_id = "%s"
 
@@ -287,10 +287,10 @@ func connectDaemon() (*client.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
-	if cfg.Security.Token == "" {
+	if cfg.Security.UserToken == "" {
 		return nil, fmt.Errorf("no user token in config; run 'beart init' first")
 	}
-	c, err := client.NewClient(cfg.Daemon.SocketPath, cfg.Security.Token)
+	c, err := client.NewClient(cfg.Daemon.SocketPath, cfg.Security.UserToken)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
@@ -743,7 +743,7 @@ func handleConfigShow(args []string, jsonOut bool) {
 	if jsonOut {
 		redacted := map[string]any{
 			"daemon":   cfg.Daemon,
-			"security": map[string]string{"token": redactToken(cfg.Security.Token), "hmac_key": redactKey(cfg.Security.HMACKey), "install_id": cfg.Security.InstallID},
+			"security": map[string]string{"user_token": redactToken(cfg.Security.UserToken), "hmac_key": redactKey(cfg.Security.HMACKey), "install_id": cfg.Security.InstallID},
 		}
 		printJSON(redacted)
 		return
@@ -751,7 +751,7 @@ func handleConfigShow(args []string, jsonOut bool) {
 	printKV(map[string]string{
 		"daemon.socket_path": cfg.Daemon.SocketPath,
 		"daemon.data_dir":    cfg.Daemon.DataDir,
-		"security.token":     redactToken(cfg.Security.Token),
+		"security.token":     redactToken(cfg.Security.UserToken),
 		"security.hmac_key":  redactKey(cfg.Security.HMACKey),
 		"security.install_id": cfg.Security.InstallID,
 	})
@@ -1725,8 +1725,8 @@ Description=Beart issue tracker daemon
 Documentation=https://github.com/toman92/beart
 
 [Service]
-ExecStart=%s/beartd
-Type=notify
+ExecStart=%s/beartd daemon
+Type=simple
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
