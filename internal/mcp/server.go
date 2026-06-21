@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"time"
 
 	"github.com/toman92/beart/internal/client"
@@ -168,7 +166,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req *proto.Request) error 
 		params.Arguments = make(map[string]any)
 	}
 
-	result := tool.Handler(ctx, s.client, params.Arguments)
+	result := tool.Handler(ctx, s, params.Arguments)
 	if result == nil {
 		return s.transport.WriteError(req.ID, MCPCodeInternalError, "Tool execution failed", nil)
 	}
@@ -179,44 +177,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req *proto.Request) error 
 func (s *Server) connect() error {
 	cl, err := client.NewClient(s.socketPath, s.token)
 	if err != nil {
-		s.transport.Log("failed to connect to daemon, attempting fallback spawn: %v", err)
-		
-		// Attempt to find the beartd executable. Try the directory where beart-mcp is located first.
-		exePath, _ := os.Executable()
-		beartdPath := "beartd"
-		if exePath != "" {
-			candidate := filepath.Join(filepath.Dir(exePath), "beartd")
-			if _, err := os.Stat(candidate); err == nil {
-				beartdPath = candidate
-			}
-		}
-
-		cmd := exec.Command(beartdPath, "daemon")
-		// Prevent the daemon from dying when beart-mcp exits or detaches by ignoring stdin
-		cmd.Stdin = nil
-		cmd.Stdout = nil
-		cmd.Stderr = nil
-		
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("connect to daemon failed, and fallback spawn failed: %w", err)
-		}
-		
-		s.transport.Log("spawned fallback daemon (pid %d), waiting for socket", cmd.Process.Pid)
-
-		// Wait up to 2 seconds for the daemon to create the socket
-		connected := false
-		for i := 0; i < 20; i++ {
-			time.Sleep(100 * time.Millisecond)
-			cl, err = client.NewClient(s.socketPath, s.token)
-			if err == nil {
-				connected = true
-				break
-			}
-		}
-		
-		if !connected {
-			return fmt.Errorf("fallback spawn succeeded, but connect still failed: %w", err)
-		}
+		return fmt.Errorf("failed to connect to local tracker daemon at %s: %w\nPlease ensure the daemon is running using 'beartd daemon' or 'systemctl --user start beart-daemon'", s.socketPath, err)
 	}
 	s.client = cl
 	return nil
@@ -238,4 +199,22 @@ func (s *Server) Close() {
 	if s.client != nil {
 		s.client.Close()
 	}
+}
+
+func (s *Server) CallDaemon(ctx context.Context, method string, params any, result any) error {
+	err := s.client.Call(ctx, method, params, result)
+	if err != nil {
+		if err.Error() == "EOF" || err.Error() == "connection is shut down" || err.Error() == "client is closing" {
+			s.transport.Log("daemon connection lost, reconnecting...")
+			if reconnErr := s.connect(); reconnErr != nil {
+				return fmt.Errorf("reconnect failed: %w", reconnErr)
+			}
+			return s.client.Call(ctx, method, params, result)
+		}
+	}
+	return err
+}
+
+func (s *Server) Actor() proto.Actor {
+	return s.client.Actor()
 }

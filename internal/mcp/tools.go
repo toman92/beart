@@ -4,10 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 
-	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/proto"
 )
 
@@ -99,20 +96,13 @@ func textResult(text string) *ToolResult {
 	}
 }
 
-func callDaemon(ctx context.Context, cl *client.Client, method string, params any, result any) *ToolResult {
-	err := cl.Call(ctx, method, params, result)
+func callDaemon(ctx context.Context, s *Server, method string, params any, result any) *ToolResult {
+	err := s.CallDaemon(ctx, method, params, result)
 	if err != nil {
-		if err == io.EOF || err.Error() == "connection is shut down" || err.Error() == "client is closing" {
-			// If the daemon connection is dead, exit so the MCP host respawns us
-			os.Exit(1)
-		}
-
 		tr := mapDaemonError(method, err)
 		if tr != nil {
 			return tr
 		}
-		// If mapDaemonError returns nil, it was a system/network error (or internal)
-		// We must not swallow it.
 		return &ToolResult{
 			Content: []ContentBlock{
 				{Type: "text", Text: fmt.Sprintf("System Error: %v", err)},
@@ -141,7 +131,7 @@ func createProjectTool() *RegisteredTool {
 				"required": []string{"name", "identifier"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.ProjectCreateParams{
 				Name:        stringArg(args, "name"),
 				Identifier:  stringArg(args, "identifier"),
@@ -156,7 +146,7 @@ func createProjectTool() *RegisteredTool {
 			params.IdempotencyKey = stringArg(args, "idempotency_key")
 
 			result := &proto.Project{}
-			if tr := callDaemon(ctx, cl, proto.MethodProjectCreate, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodProjectCreate, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Created project %s (%s)", result.Name, result.Identifier), result)
@@ -179,7 +169,7 @@ func listProjectsTool() *RegisteredTool {
 				},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.ProjectListParams{
 				PageRequest: proto.PageRequest{
 					Limit:  intArg(args, "limit"),
@@ -189,7 +179,7 @@ func listProjectsTool() *RegisteredTool {
 				},
 			}
 			result := &proto.PageResponse[proto.Project]{}
-			if tr := callDaemon(ctx, cl, proto.MethodProjectList, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodProjectList, params, result); tr != nil {
 				return tr
 			}
 			pageResult := map[string]any{
@@ -218,12 +208,12 @@ func getProjectTool() *RegisteredTool {
 				"required": []string{"project_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.ProjectGetParams{
 				ProjectID: stringArg(args, "project_id"),
 			}
 			result := &proto.Project{}
-			if tr := callDaemon(ctx, cl, proto.MethodProjectGet, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodProjectGet, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Project: %s (%s)", result.Name, result.Identifier), result)
@@ -254,7 +244,7 @@ func createIssueTool() *RegisteredTool {
 				"required": []string{"project_id", "title"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueCreateParams{
 				ProjectID:    stringArg(args, "project_id"),
 				Title:        stringArg(args, "title"),
@@ -269,7 +259,7 @@ func createIssueTool() *RegisteredTool {
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			result := &proto.Issue{}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueCreate, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueCreate, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Created %s: %s", result.IssueKey, result.Title), result)
@@ -299,7 +289,7 @@ func updateIssueTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueUpdateParams{
 				IssueID:        stringArg(args, "issue_id"),
 				Title:          stringPtrArg(args, "title"),
@@ -313,7 +303,7 @@ func updateIssueTool() *RegisteredTool {
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			result := &proto.Issue{}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueUpdate, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueUpdate, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Updated %s", result.IssueKey), result)
@@ -337,7 +327,7 @@ func updateIssueStateTool() *RegisteredTool {
 				"required": []string{"issue_id", "state"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueUpdateStateParams{
 				IssueID:         stringArg(args, "issue_id"),
 				State:           stringArg(args, "state"),
@@ -345,7 +335,7 @@ func updateIssueStateTool() *RegisteredTool {
 				IdempotencyKey:  stringArg(args, "idempotency_key"),
 			}
 			result := &proto.IssueUpdateStateResult{}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueUpdateState, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueUpdateState, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Issue %s → %s", result.ID[:8], result.State), result)
@@ -366,12 +356,12 @@ func getIssueTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueGetParams{
 				IssueID: stringArg(args, "issue_id"),
 			}
 			result := &proto.IssueGetResult{}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueGet, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueGet, params, result); tr != nil {
 				return tr
 			}
 			out := map[string]any{
@@ -406,13 +396,13 @@ func getIssueTreeTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueGetTreeParams{
 				IssueID: stringArg(args, "issue_id"),
 				Depth:   intArg(args, "depth"),
 			}
 			result := &proto.IssueTreeResult{}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueGetTree, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueGetTree, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Tree for %s", result.Issue.IssueKey), result)
@@ -448,7 +438,7 @@ func listIssuesTool() *RegisteredTool {
 				},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			filter := proto.Filter{
 				ProjectID:   stringArg(args, "project_id"),
 				State:       stringArg(args, "state"),
@@ -483,7 +473,7 @@ func listIssuesTool() *RegisteredTool {
 				},
 			}
 			result := &proto.PageResponse[proto.Issue]{}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueList, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueList, params, result); tr != nil {
 				return tr
 			}
 			pageResult := map[string]any{
@@ -514,7 +504,7 @@ func searchIssuesTool() *RegisteredTool {
 				"required": []string{"query"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.SearchIssuesParams{
 				Query: stringArg(args, "query"),
 				PageRequest: proto.PageRequest{
@@ -523,7 +513,7 @@ func searchIssuesTool() *RegisteredTool {
 				},
 			}
 			result := &proto.PageResponse[proto.SearchResult]{}
-			if tr := callDaemon(ctx, cl, proto.MethodSearchIssues, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodSearchIssues, params, result); tr != nil {
 				return tr
 			}
 			pageResult := map[string]any{
@@ -554,14 +544,14 @@ func addDependencyTool() *RegisteredTool {
 				"required": []string{"blocking_issue_id", "blocked_issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.DependencyAddParams{
 				BlockingIssueID: stringArg(args, "blocking_issue_id"),
 				BlockedIssueID:  stringArg(args, "blocked_issue_id"),
 				IdempotencyKey:  stringArg(args, "idempotency_key"),
 			}
 			result := map[string]any{}
-			if tr := callDaemon(ctx, cl, proto.MethodDependencyAdd, params, &result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodDependencyAdd, params, &result); tr != nil {
 				return tr
 			}
 			label := fmt.Sprintf("Dependency added: %s blocks %s", params.BlockingIssueID[:8], params.BlockedIssueID[:8])
@@ -585,14 +575,14 @@ func removeDependencyTool() *RegisteredTool {
 				"required": []string{"blocking_issue_id", "blocked_issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.DependencyRemoveParams{
 				BlockingIssueID: stringArg(args, "blocking_issue_id"),
 				BlockedIssueID:  stringArg(args, "blocked_issue_id"),
 				IdempotencyKey:  stringArg(args, "idempotency_key"),
 			}
 			result := map[string]any{}
-			if tr := callDaemon(ctx, cl, proto.MethodDependencyRemove, params, &result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodDependencyRemove, params, &result); tr != nil {
 				return tr
 			}
 			label := fmt.Sprintf("Dependency removed: %s no longer blocks %s", params.BlockingIssueID[:8], params.BlockedIssueID[:8])
@@ -614,12 +604,12 @@ func listDependenciesTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.DependencyListParams{
 				IssueID: stringArg(args, "issue_id"),
 			}
 			result := &proto.DependencyListResult{}
-			if tr := callDaemon(ctx, cl, proto.MethodDependencyList, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodDependencyList, params, result); tr != nil {
 				return tr
 			}
 			blockingCount := len(result.Blocking)
@@ -645,8 +635,8 @@ func addCommentTool() *RegisteredTool {
 				"required": []string{"issue_id", "body"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
-			actor := cl.Actor()
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
+			actor := s.Actor()
 			params := proto.CommentAddParams{
 				IssueID:        stringArg(args, "issue_id"),
 				AuthorID:       actor.ID,
@@ -654,7 +644,7 @@ func addCommentTool() *RegisteredTool {
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			result := &proto.IssueComment{}
-			if tr := callDaemon(ctx, cl, proto.MethodCommentAdd, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodCommentAdd, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Comment added to issue %s", result.IssueID[:8]), result)
@@ -678,7 +668,7 @@ func updateCommentTool() *RegisteredTool {
 				"required": []string{"comment_id", "body"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.CommentUpdateParams{
 				CommentID:        stringArg(args, "comment_id"),
 				Body:             stringArg(args, "body"),
@@ -686,7 +676,7 @@ func updateCommentTool() *RegisteredTool {
 				IdempotencyKey:   stringArg(args, "idempotency_key"),
 			}
 			result := &proto.IssueComment{}
-			if tr := callDaemon(ctx, cl, proto.MethodCommentUpdate, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodCommentUpdate, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Comment %s updated", result.ID[:8]), result)
@@ -711,7 +701,7 @@ func listCommentsTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.CommentListParams{
 				IssueID: stringArg(args, "issue_id"),
 				PageRequest: proto.PageRequest{
@@ -722,7 +712,7 @@ func listCommentsTool() *RegisteredTool {
 				},
 			}
 			result := &proto.PageResponse[proto.IssueComment]{}
-			if tr := callDaemon(ctx, cl, proto.MethodCommentList, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodCommentList, params, result); tr != nil {
 				return tr
 			}
 			pageResult := map[string]any{
@@ -753,7 +743,7 @@ func manageLabelsTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			issueID := stringArg(args, "issue_id")
 			addLabels := stringSliceArg(args, "add_labels")
 			removeLabels := stringSliceArg(args, "remove_labels")
@@ -763,7 +753,7 @@ func manageLabelsTool() *RegisteredTool {
 					IssueID:  issueID,
 					LabelIDs: addLabels,
 				}
-				if tr := callDaemon(ctx, cl, proto.MethodLabelAssign, assignParams, nil); tr != nil {
+				if tr := callDaemon(ctx, s, proto.MethodLabelAssign, assignParams, nil); tr != nil {
 					return tr
 				}
 			}
@@ -772,7 +762,7 @@ func manageLabelsTool() *RegisteredTool {
 					IssueID:  issueID,
 					LabelIDs: removeLabels,
 				}
-				if tr := callDaemon(ctx, cl, proto.MethodLabelUnassign, unassignParams, nil); tr != nil {
+				if tr := callDaemon(ctx, s, proto.MethodLabelUnassign, unassignParams, nil); tr != nil {
 					return tr
 				}
 			}
@@ -804,7 +794,7 @@ func listIterationsTool() *RegisteredTool {
 				"required": []string{"project_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IterationListParams{
 				ProjectID: stringArg(args, "project_id"),
 				PageRequest: proto.PageRequest{
@@ -813,7 +803,7 @@ func listIterationsTool() *RegisteredTool {
 				},
 			}
 			result := &proto.PageResponse[proto.Iteration]{}
-			if tr := callDaemon(ctx, cl, proto.MethodIterationList, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIterationList, params, result); tr != nil {
 				return tr
 			}
 			pageResult := map[string]any{
@@ -846,7 +836,7 @@ func createIterationTool() *RegisteredTool {
 				"required": []string{"project_id", "name", "start_date", "end_date"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IterationCreateParams{
 				ProjectID:      stringArg(args, "project_id"),
 				Name:           stringArg(args, "name"),
@@ -855,7 +845,7 @@ func createIterationTool() *RegisteredTool {
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			result := &proto.Iteration{}
-			if tr := callDaemon(ctx, cl, proto.MethodIterationCreate, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIterationCreate, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Created iteration %s", result.Name), result)
@@ -877,7 +867,7 @@ func listActivitiesTool() *RegisteredTool {
 				},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.AuditListActivitiesParams{
 				IssueID: stringArg(args, "issue_id"),
 				PageRequest: proto.PageRequest{
@@ -886,7 +876,7 @@ func listActivitiesTool() *RegisteredTool {
 				},
 			}
 			result := &proto.PageResponse[proto.Activity]{}
-			if tr := callDaemon(ctx, cl, proto.MethodAuditListActivities, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodAuditListActivities, params, result); tr != nil {
 				return tr
 			}
 			pageResult := map[string]any{
@@ -918,7 +908,7 @@ func createLabelTool() *RegisteredTool {
 				"required": []string{"project_id", "name", "color"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.LabelCreateParams{
 				ProjectID:      stringArg(args, "project_id"),
 				Name:           stringArg(args, "name"),
@@ -926,7 +916,7 @@ func createLabelTool() *RegisteredTool {
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			result := &proto.Label{}
-			if tr := callDaemon(ctx, cl, proto.MethodLabelCreate, params, result); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodLabelCreate, params, result); tr != nil {
 				return tr
 			}
 			return toolResultFromAny(fmt.Sprintf("Created label %s", result.Name), result)
@@ -948,12 +938,12 @@ func deleteLabelTool() *RegisteredTool {
 				"required": []string{"label_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.LabelDeleteParams{
 				LabelID:        stringArg(args, "label_id"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
-			if tr := callDaemon(ctx, cl, proto.MethodLabelDelete, params, nil); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodLabelDelete, params, nil); tr != nil {
 				return tr
 			}
 			return textResult(fmt.Sprintf("Deleted label %s", params.LabelID))
@@ -975,12 +965,12 @@ func deleteProjectTool() *RegisteredTool {
 				"required": []string{"project_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.ProjectDeleteParams{
 				ProjectID:      stringArg(args, "project_id"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
-			if tr := callDaemon(ctx, cl, proto.MethodProjectDelete, params, nil); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodProjectDelete, params, nil); tr != nil {
 				return tr
 			}
 			return textResult(fmt.Sprintf("Deleted project %s", params.ProjectID))
@@ -1002,12 +992,12 @@ func deleteIssueTool() *RegisteredTool {
 				"required": []string{"issue_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueDeleteParams{
 				IssueID:        stringArg(args, "issue_id"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
-			if tr := callDaemon(ctx, cl, proto.MethodIssueDelete, params, nil); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIssueDelete, params, nil); tr != nil {
 				return tr
 			}
 			return textResult(fmt.Sprintf("Deleted issue %s", params.IssueID))
@@ -1029,12 +1019,12 @@ func deleteIterationTool() *RegisteredTool {
 				"required": []string{"iteration_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IterationDeleteParams{
 				IterationID:    stringArg(args, "iteration_id"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
-			if tr := callDaemon(ctx, cl, proto.MethodIterationDelete, params, nil); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodIterationDelete, params, nil); tr != nil {
 				return tr
 			}
 			return textResult(fmt.Sprintf("Deleted iteration %s", params.IterationID))
@@ -1056,12 +1046,12 @@ func deleteCommentTool() *RegisteredTool {
 				"required": []string{"comment_id"},
 			},
 		},
-		Handler: func(ctx context.Context, cl *client.Client, args map[string]any) *ToolResult {
+		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.CommentDeleteParams{
 				CommentID:      stringArg(args, "comment_id"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
-			if tr := callDaemon(ctx, cl, proto.MethodCommentDelete, params, nil); tr != nil {
+			if tr := callDaemon(ctx, s, proto.MethodCommentDelete, params, nil); tr != nil {
 				return tr
 			}
 			return textResult(fmt.Sprintf("Deleted comment %s", params.CommentID))

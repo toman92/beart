@@ -419,8 +419,9 @@ func TestToolResultContentWithJSON(t *testing.T) {
 	if result.Content[0].Type != "text" {
 		t.Errorf("first block should be text, got %s", result.Content[0].Type)
 	}
-	if result.Content[0].Text != "test label" {
-		t.Errorf("expected 'test label', got %q", result.Content[0].Text)
+	expectedText := "test label\n{\n  \"key\": \"value\",\n  \"num\": 42\n}"
+	if result.Content[0].Text != expectedText {
+		t.Errorf("expected %q, got %q", expectedText, result.Content[0].Text)
 	}
 }
 
