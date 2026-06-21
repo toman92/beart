@@ -1,8 +1,21 @@
 #![allow(dead_code)]
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::io::{self, Read, Write};
+
+/// Go encodes nil slices as JSON null; treat null like an empty array.
+fn vec_from_null<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<Vec<T>>::deserialize(deserializer).map(|v| v.unwrap_or_default())
+}
+
+fn default_empty_vec<T>() -> Vec<T> {
+    Vec::new()
+}
 
 pub const CODE_PARSE_ERROR: i32 = -32700;
 pub const CODE_INVALID_REQUEST: i32 = -32701;
@@ -356,7 +369,9 @@ pub struct Filter {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de>"))]
 pub struct PageResponse<T> {
+    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null")]
     pub items: Vec<T>,
     #[serde(default)]
     pub next_cursor: String,
@@ -572,15 +587,15 @@ pub struct IssueRestoreParams {
 pub struct IssueRefs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Box<Issue>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Issue>,
     #[serde(default)]
     pub child_count: i32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
     pub blocking: Vec<Issue>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
     pub blocked_by: Vec<Issue>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<Label>,
 }
 
@@ -989,6 +1004,21 @@ mod tests {
         assert_eq!(deserialized.title, issue.title);
         assert_eq!(deserialized.state, issue.state);
         assert_eq!(deserialized.priority, issue.priority);
+    }
+
+    #[test]
+    fn test_page_response_null_items() {
+        let json = r#"{"items":null,"next_cursor":""}"#;
+        let resp: PageResponse<Issue> = serde_json::from_str(json).unwrap();
+        assert!(resp.items.is_empty());
+    }
+
+    #[test]
+    fn test_issue_refs_null_arrays() {
+        let json = r#"{"child_count":0,"children":null,"blocking":null,"blocked_by":null,"labels":null}"#;
+        let refs: IssueRefs = serde_json::from_str(json).unwrap();
+        assert!(refs.children.is_empty());
+        assert!(refs.labels.is_empty());
     }
 
     #[test]
