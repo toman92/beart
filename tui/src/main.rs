@@ -51,7 +51,7 @@ fn main() -> Result<()> {
         .context("create terminal")?;
     terminal.clear().context("clear terminal")?;
 
-    let mut app = App::new(beart_client);
+    let mut app = App::new(beart_client, socket_path, token);
     app.refresh();
 
     let mut last_tick = Instant::now();
