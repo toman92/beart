@@ -63,12 +63,12 @@ func (s *Store) UpdateProject(q Querier, id string, updates map[string]interface
 	return newVersion, err
 }
 
-func (s *Store) GetProject(q Querier, id string) (*proto.Project, error) {
+func (s *Store) GetProject(q Querier, idOrIdentifier string) (*proto.Project, error) {
 	var p proto.Project
 	var deletedAt, deletedBy sql.NullString
 	err := q.QueryRow(
 		`SELECT id, name, identifier, description, auto_complete_parent, auto_reopen_parent, version, deleted_at, deleted_by, created_at, updated_at
-		 FROM projects WHERE id = ?`, id,
+		 FROM projects WHERE id = ? OR identifier = ?`, idOrIdentifier, idOrIdentifier,
 	).Scan(&p.ID, &p.Name, &p.Identifier, &p.Description, &p.AutoCompleteParent, &p.AutoReopenParent,
 		&p.Version, &deletedAt, &deletedBy, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
@@ -155,12 +155,12 @@ func (s *Store) CreateIssue(q Querier, issue *proto.Issue) error {
 	return err
 }
 
-func (s *Store) GetIssue(q Querier, id string) (*proto.Issue, error) {
+func (s *Store) GetIssue(q Querier, idOrKey string) (*proto.Issue, error) {
 	var i proto.Issue
 	var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy sql.NullString
 	err := q.QueryRow(
 		`SELECT id, project_id, iteration_id, parent_id, sequence_number, issue_key, title, description, state, priority, assignee_id, due_date, version, deleted_at, deleted_by, created_at, updated_at
-		 FROM issues WHERE id = ?`, id,
+		 FROM issues WHERE id = ? OR issue_key = ?`, idOrKey, idOrKey,
 	).Scan(&i.ID, &i.ProjectID, &iterationID, &parentID, &i.SequenceNumber, &i.IssueKey,
 		&i.Title, &i.Description, &i.State, &i.Priority, &assigneeID, &dueDate,
 		&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt)
