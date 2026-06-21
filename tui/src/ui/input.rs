@@ -9,6 +9,10 @@ pub enum InputResult {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
+    if app.help_open {
+        return handle_help_key(app, key);
+    }
+
     if app.command_palette.open {
         return handle_command_palette_key(app, key);
     }
@@ -16,9 +20,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
     match key.code {
         KeyCode::Char('q') => return InputResult::Quit,
         KeyCode::Char('?') => {
-            app.set_status(
-                "j/k ↓↑  h/l ← → panes  Tab cycle  s state  a assign  l labels  d due  p priority  c comment  x delete  / search  n new  r refresh  Enter open  g+letter views  f filter  : palette  ? help".into(),
-            );
+            app.help_open = true;
+            app.help_scroll = 0;
+            app.help_visible_lines = 0;
         }
         KeyCode::Char('j') | KeyCode::Down => {
             match app.focus {
@@ -260,6 +264,26 @@ pub fn handle_f_state_sub(app: &mut App, key: KeyEvent) -> bool {
     true
 }
 
+fn handle_help_key(app: &mut App, key: KeyEvent) -> InputResult {
+    match key.code {
+        KeyCode::Char('?') | KeyCode::Esc => {
+            app.help_open = false;
+            app.help_scroll = 0;
+        }
+        KeyCode::Char('j') | KeyCode::Down => {
+            let max = crate::ui::help_scroll_max(app.help_visible_lines);
+            if app.help_scroll < max {
+                app.help_scroll += 1;
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            app.help_scroll = app.help_scroll.saturating_sub(1);
+        }
+        _ => {}
+    }
+    InputResult::Handled
+}
+
 fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
     match key.code {
         KeyCode::Esc => {
@@ -278,7 +302,9 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
                         app.refresh();
                     }
                     CommandAction::Help => {
-                        app.set_status("j/k ↓↑  h/l ← → panes  Tab cycle  s state  a assign  l labels  d due  p priority  c comment  x delete  / search  n new  r refresh  Enter open  g+letter views  f filter  : palette  ? help".into());
+                        app.help_open = true;
+                        app.help_scroll = 0;
+                        app.help_visible_lines = 0;
                     }
                     CommandAction::Quit => return InputResult::Quit,
                     CommandAction::JumpIssue(_issue_key) => {}
