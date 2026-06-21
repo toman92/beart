@@ -3,7 +3,7 @@ use crate::proto;
 use crate::ui;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
 
@@ -44,19 +44,30 @@ pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &m
                 col_issues.len()
             ));
 
+        let inner_width = columns[i].width.saturating_sub(2) as usize;
+
         let list_items: Vec<ListItem> = col_issues
             .iter()
             .map(|issue| {
                 let p_glyph = ui::priority_glyph(&issue.priority);
-                let line = Line::from(vec![
-                    Span::styled(
-                        &issue.issue_key,
-                        Style::default().fg(Color::Cyan),
-                    ),
-                    Span::raw(format!(" {}", p_glyph)),
-                    Span::raw(format!(" {}", &issue.title)),
-                ]);
-                ListItem::new(line)
+                let key = format!("{} {} ", issue.issue_key, p_glyph);
+                let prefix_cols = key.chars().count();
+                let title_width = inner_width.saturating_sub(prefix_cols).max(1);
+                let title_lines = ui::wrap_text(&issue.title, title_width);
+                let indent = " ".repeat(prefix_cols);
+
+                let mut lines: Vec<Line> = Vec::with_capacity(title_lines.len());
+                for (ti, part) in title_lines.iter().enumerate() {
+                    if ti == 0 {
+                        lines.push(Line::from(vec![
+                            Span::styled(key.clone(), Style::default().fg(Color::Cyan)),
+                            Span::raw(part.clone()),
+                        ]));
+                    } else {
+                        lines.push(Line::from(format!("{indent}{part}")));
+                    }
+                }
+                ListItem::new(Text::from(lines))
             })
             .collect();
 
