@@ -83,7 +83,7 @@ fn sidebar_items(app: &App) -> Vec<(String, String, usize)> {
     items
 }
 
-fn render_sidebar(frame: &mut Frame, area: Rect, app: &App) {
+fn render_sidebar(frame: &mut Frame, area: Rect, app: &mut App) {
     let items = sidebar_items(app);
     let list_items: Vec<ListItem> = items
         .iter()
@@ -123,7 +123,9 @@ fn render_sidebar(frame: &mut Frame, area: Rect, app: &App) {
         .title("Nav");
 
     let list = List::new(list_items).block(block);
-    frame.render_widget(list, area);
+    app.sidebar_list_state
+        .select(Some(app.sidebar_selected));
+    frame.render_stateful_widget(list, area, &mut app.sidebar_list_state);
 }
 
 fn state_glyph(state: &str) -> &str {
@@ -168,7 +170,7 @@ fn priority_color(priority: &str) -> Color {
     }
 }
 
-fn render_issue_list(frame: &mut Frame, area: Rect, app: &App) {
+fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
     let view_name = match app.view {
         View::AllIssues => "All Issues",
         View::Project => "Project",
@@ -251,7 +253,9 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &App) {
         .title(title);
 
     let list = List::new(list_items).block(block);
-    frame.render_widget(list, area);
+    app.issue_list_state
+        .select(Some(app.selected_issue_idx));
+    frame.render_stateful_widget(list, area, &mut app.issue_list_state);
 }
 
 fn abbreviate_actor(id: &str) -> &str {

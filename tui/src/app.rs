@@ -1,6 +1,7 @@
 use crate::client::{Client, NotificationEnvelope};
 use crate::proto;
 use anyhow::Result;
+use ratatui::widgets::ListState;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +79,8 @@ pub struct App {
     pub labels: Vec<proto::Label>,
     pub selected_issue_idx: usize,
     pub sidebar_selected: usize,
+    pub issue_list_state: ListState,
+    pub sidebar_list_state: ListState,
     pub detail_issue: Option<proto::IssueGetResult>,
     pub detail_activities: Vec<proto::Activity>,
     pub detail_comments: Vec<proto::IssueComment>,
@@ -231,6 +234,8 @@ impl App {
             labels: Vec::new(),
             selected_issue_idx: 0,
             sidebar_selected: 0,
+            issue_list_state: ListState::default(),
+            sidebar_list_state: ListState::default(),
             detail_issue: None,
             detail_activities: Vec::new(),
             detail_comments: Vec::new(),
