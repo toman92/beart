@@ -63,7 +63,7 @@ cargo build --release
 # Install
 mkdir -p ~/.local/bin
 cp bin/* ~/.local/bin/
-cp target/release/beart ~/.local/bin/
+cp target/release/beart-tui ~/.local/bin/
 chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
 
 # systemd unit
@@ -299,7 +299,7 @@ The audit chain is tamper-evident: if someone edits an activity row in the datab
 
 ## The TUI
 
-Launch the TUI by running `beart` without any subcommand (or `beart` in your terminal). The TUI connects to the daemon, authenticates, subscribes to live updates, and renders a 3-pane interface.
+Launch the TUI by running `beart-tui` in your terminal. The TUI connects to the daemon, authenticates, subscribes to live updates, and renders a 3-pane interface.
 
 ### Layout
 
@@ -516,7 +516,7 @@ beart issue create --project <id> --title "OAuth: token refresh" --parent <issue
 beart dependency add --blocking <config-issue> --blocked <refresh-issue>
 
 # 5. View the board
-beart          # opens TUI, then g b for board view
+beart-tui          # opens TUI, then g b for board view
 ```
 
 ### Daily triage

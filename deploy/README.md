@@ -121,8 +121,8 @@ cd beart && git pull
 go build -o ~/.local/bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
 
 # Or download the latest release:
-curl -sL -o ~/.local/bin/beart "https://github.com/toman92/beart/releases/latest/download/beart-linux-amd64"
-chmod 0700 ~/.local/bin/beart
+curl -sL -o ~/.local/bin/beart-tui "https://github.com/toman92/beart/releases/latest/download/beart-tui-linux-amd64"
+chmod 0700 ~/.local/bin/beart-tui
 # (repeat for beartd and beart-mcp)
 ```
 

@@ -57,7 +57,7 @@ cargo build --release
 # Install
 mkdir -p ~/.local/bin
 cp bin/* ~/.local/bin/
-cp target/release/beart ~/.local/bin/
+cp target/release/beart-tui ~/.local/bin/
 mkdir -p ~/.config/systemd/user
 cp deploy/systemd/beart-daemon.* ~/.config/systemd/user/
 
@@ -86,7 +86,7 @@ beart issue list
 beart search "login bug"
 
 # Open the TUI
-beart
+beart-tui
 ```
 
 ### Connect an AI agent
@@ -121,7 +121,7 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 |-----------|-------------|--------|
 | **Daemon** (`beartd`) | The core: SQLite storage, state machine, audit chain, writer goroutine, IPC server. Runs as a systemd user unit (socket-activated, zero footprint when idle). | `beartd` |
 | **CLI** (`beart`) | Full command-line interface for all operations: init, status, backups, agent management, CRUD for issues/projects/labels/iterations, search, audit verification. | `beart` |
-| **TUI** (`beart`) | Terminal UI: 3-pane layout, command palette, 9 views, live updates, keyboard-driven. The same `beart` binary launches the TUI when run without subcommands. | `beart` |
+| **TUI** (`beart-tui`) | Terminal UI: 3-pane layout, command palette, 9 views, live updates, keyboard-driven. | `beart-tui` |
 | **MCP Server** (`beart-mcp`) | Stdio MCP server exposing ~20 tools + resources for AI agents. Spawned per-session by the MCP host. | `beart-mcp` |
 
 ## Features
@@ -175,7 +175,7 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 
 ```
 ┌──────────────┐     UDS (0600)     ┌──────────────────┐
-│   beart TUI  │◄──────────────────►│                  │
+│ beart-tui     │◄──────────────────►│                  │
 │   (Rust)     │   JSON-RPC 2.0     │   beartd daemon  │
 ├──────────────┤   length-prefixed  │   (Go)          │
 │   beart CLI  │◄──────────────────►│                  │
