@@ -52,9 +52,9 @@ Issues assigned to user and agents for dogfooding:
 
 | Actor | ID | Assigned issues (open) |
 |-------|----|------------------------|
-| tomanator | `019ee780-23b1-7a2c-85f7-2646221c2836` | BRT-27, 28, 30, 31, 35, 36, 51, 52 |
-| cursor | `019ee9f4-525a-79ab-88e3-f9d2d206faa8` | BRT-29, 33, 37, 49, 54 |
-| kilocode | `019ee9f4-e978-71eb-a179-cabc4cb50aeb` | BRT-32, 50, 53 |
+| tomanator | `019ee780-23b1-7a2c-85f7-2646221c2836` | BRT-27, 28, 30, 31, 35, 36 |
+| cursor | `019ee9f4-525a-79ab-88e3-f9d2d206faa8` | BRT-29, 33, 37, 49–56 (TUI batch) |
+| kilocode | `019ee9f4-e978-71eb-a179-cabc4cb50aeb` | BRT-32 |
 
 Verify filter:
 
