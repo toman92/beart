@@ -89,6 +89,8 @@ var issueLabels = map[string][]string{
 	"BRT-56": {"tui", "bug"},
 	"BRT-57": {"tui", "bug"},
 	"BRT-58": {"tui", "bug"},
+	"BRT-59": {"tui", "bug"},
+	"BRT-60": {"tui", "feature", "docs"},
 }
 
 var issueAssignees = map[string]string{
@@ -112,6 +114,8 @@ var issueAssignees = map[string]string{
 	"BRT-56": actorCursor,
 	"BRT-57": actorCursor,
 	"BRT-58": actorCursor,
+	"BRT-59": actorCursor,
+	"BRT-60": actorCursor,
 }
 
 func main() {
