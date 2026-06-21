@@ -199,7 +199,7 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
             let assignee = issue
                 .assignee_id
                 .as_ref()
-                .map(|a| format!("@{}", abbreviate_actor(a)))
+                .map(|a| format!("@{}", app.actor_display_name(a)))
                 .unwrap_or_default();
             let due = issue
                 .due_date
@@ -258,14 +258,6 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_stateful_widget(list, area, &mut app.issue_list_state);
 }
 
-fn abbreviate_actor(id: &str) -> &str {
-    if id.len() > 8 {
-        &id[..8]
-    } else {
-        id
-    }
-}
-
 fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -308,7 +300,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
             lines.push(Line::from(vec![
                 Span::styled("assignee: ", Style::default().fg(Color::DarkGray)),
                 Span::styled(
-                    format!("@{}", abbreviate_actor(assignee)),
+                    format!("@{}", app.actor_display_name(assignee)),
                     Style::default().fg(Color::Yellow),
                 ),
             ]));
@@ -436,7 +428,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
             for comment in app.detail_comments.iter().take(5) {
                 lines.push(Line::from(vec![
                     Span::styled(
-                        format!("  @{}", abbreviate_actor(&comment.author_id)),
+                        format!("  @{}", app.actor_display_name(&comment.author_id)),
                         Style::default().fg(Color::Yellow),
                     ),
                     Span::styled(
