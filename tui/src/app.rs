@@ -1,6 +1,7 @@
 use crate::client::{Client, ClientError, NotificationEnvelope};
 use crate::proto;
 use anyhow::Result;
+use chrono::{Duration, Utc};
 use ratatui::widgets::ListState;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -578,6 +579,18 @@ impl App {
         if self.quick_filters.blocked == Some(true) {
             parts.push("blocked".into());
         }
+        if let Some(ref aid) = self.quick_filters.assignee_id {
+            parts.push(format!("assignee {}", self.actor_display_name(aid)));
+        }
+        if let Some(ref priority) = self.quick_filters.priority {
+            parts.push(format!("priority {priority}"));
+        }
+        if self.quick_filters.due_soon {
+            parts.push("due soon".into());
+        }
+        if self.quick_filters.overdue {
+            parts.push("overdue".into());
+        }
         if parts.is_empty() {
             None
         } else {
@@ -609,14 +622,67 @@ impl App {
                 self.set_status(format!("Filter: label {name}"));
             }
         }
-        self.selected_issue_idx = 0;
-        if let Err(e) = self.fetch_all_issues() {
-            self.handle_client_error("load issues", e);
-            return false;
-        }
-        self.select_issue(0);
+        self.apply_filter_and_refetch();
         self.focus = FocusPane::IssueList;
         true
+    }
+
+    pub fn apply_filter_and_refetch(&mut self) {
+        self.selected_issue_idx = 0;
+        match self.fetch_all_issues() {
+            Ok(()) => {
+                if !self.issues.is_empty() {
+                    self.select_issue(0);
+                } else {
+                    self.detail_issue = None;
+                    self.detail_activities.clear();
+                    self.detail_comments.clear();
+                }
+            }
+            Err(e) => self.handle_client_error("load issues", e),
+        }
+    }
+
+    pub fn cycle_label_filter(&mut self) {
+        if self.labels.is_empty() {
+            self.set_status("No labels — create via CLI".into());
+            return;
+        }
+        let next_idx = match &self.quick_filters.label_id {
+            Some(current) => self
+                .labels
+                .iter()
+                .position(|l| l.id == *current)
+                .map(|i| (i + 1) % self.labels.len())
+                .unwrap_or(0),
+            None => 0,
+        };
+        let label = &self.labels[next_idx];
+        self.quick_filters.label_id = Some(label.id.clone());
+        self.set_status(format!("Filter: label {}", label.name));
+        self.apply_filter_and_refetch();
+    }
+
+    pub fn cycle_priority_filter(&mut self) {
+        const PRIORITIES: &[&str] = &[
+            proto::PRIORITY_URGENT,
+            proto::PRIORITY_HIGH,
+            proto::PRIORITY_MEDIUM,
+            proto::PRIORITY_LOW,
+            proto::PRIORITY_NONE,
+        ];
+        let next = match &self.quick_filters.priority {
+            Some(current) => PRIORITIES
+                .iter()
+                .position(|p| *p == current.as_str())
+                .map(|i| (i + 1) % PRIORITIES.len())
+                .unwrap_or(0),
+            None => 0,
+        };
+        let priority = PRIORITIES[next].to_string();
+        self.quick_filters.priority = Some(priority.clone());
+        self.set_status(format!("Filter: priority {priority}"));
+        self.apply_filter_and_refetch();
     }
 
     pub fn select_issue(&mut self, idx: usize) {
@@ -744,6 +810,7 @@ fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
     {
         return None;
     }
+    let (due_after, due_before) = due_date_bounds(qf);
     Some(proto::Filter {
         state: qf.state.clone(),
         assignee_id: qf.assignee_id.clone(),
@@ -752,6 +819,24 @@ fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
         project_id: qf.project_id.clone(),
         iteration_id: qf.iteration_id.clone(),
         blocked_by: qf.blocked,
+        due_before,
+        due_after,
         ..proto::Filter::default()
     })
+}
+
+fn due_date_bounds(qf: &QuickFilter) -> (Option<String>, Option<String>) {
+    let today = Utc::now().date_naive();
+    if qf.overdue {
+        return (None, Some(today.format("%Y-%m-%d").to_string()));
+    }
+    if qf.due_soon {
+        let after = today - Duration::days(1);
+        let before = today + Duration::days(8);
+        return (
+            Some(after.format("%Y-%m-%d").to_string()),
+            Some(before.format("%Y-%m-%d").to_string()),
+        );
+    }
+    (None, None)
 }
