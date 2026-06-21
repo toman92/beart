@@ -42,6 +42,9 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if app.command_palette.open {
         render_command_palette(frame, area, &app.command_palette);
     }
+    if app.help_open {
+        render_help_overlay(frame, area, app);
+    }
     if let Some(ref err) = app.error_message {
         render_error_overlay(frame, area, err);
     }
@@ -596,6 +599,138 @@ pub fn render_command_palette(frame: &mut Frame, area: Rect, palette: &CommandPa
     frame.render_widget(list_widget, inner_list_area);
 
     frame.render_widget(block, popup_area);
+}
+
+pub fn help_overlay_line_count() -> usize {
+    help_overlay_lines().len()
+}
+
+pub fn help_scroll_max(visible_body_lines: usize) -> usize {
+    help_overlay_line_count().saturating_sub(visible_body_lines.max(1))
+}
+
+pub fn render_help_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
+    let popup_width = 62.min(area.width.saturating_sub(4));
+    let popup_height = area.height.saturating_sub(4).max(12);
+    let popup_x = (area.width.saturating_sub(popup_width)) / 2;
+    let popup_y = 2;
+
+    let popup_area = Rect {
+        x: popup_x,
+        y: popup_y,
+        width: popup_width,
+        height: popup_height,
+    };
+
+    let clear_area = Rect {
+        x: popup_area.x.saturating_sub(1),
+        y: popup_area.y.saturating_sub(1),
+        width: popup_area.width.saturating_add(2),
+        height: popup_area.height.saturating_add(2),
+    };
+    frame.render_widget(Clear, clear_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Help (? or Esc to close) ")
+        .style(Style::default().fg(Color::Cyan).bg(Color::Black));
+
+    let inner = block.inner(popup_area);
+    frame.render_widget(Clear, inner);
+
+    let lines = help_overlay_lines();
+    let visible = inner.height.saturating_sub(1) as usize;
+    app.help_visible_lines = visible;
+    let max_scroll = help_scroll_max(visible);
+    app.help_scroll = app.help_scroll.min(max_scroll);
+    let scroll = app.help_scroll;
+    let end = (scroll + visible).min(lines.len());
+    let visible_lines: Vec<Line> = lines[scroll..end].to_vec();
+
+    let footer = Line::from(vec![
+        Span::styled(
+            format!("j/k scroll · {}/{}", scroll + 1, lines.len().max(1)),
+            Style::default().fg(Color::DarkGray),
+        ),
+    ]);
+
+    let paragraph = Paragraph::new(visible_lines)
+        .block(Block::default())
+        .style(Style::default().fg(Color::White).bg(Color::Black));
+    let footer_height = 1u16;
+    let body_area = Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: inner.height.saturating_sub(footer_height),
+    };
+    let footer_area = Rect {
+        x: inner.x,
+        y: inner.y + inner.height.saturating_sub(footer_height),
+        width: inner.width,
+        height: footer_height,
+    };
+    frame.render_widget(paragraph, body_area);
+    frame.render_widget(
+        Paragraph::new(footer).style(Style::default().bg(Color::Black)),
+        footer_area,
+    );
+    frame.render_widget(block, popup_area);
+}
+
+fn help_overlay_lines() -> Vec<Line<'static>> {
+    fn section(title: &'static str) -> Line<'static> {
+        Line::from(Span::styled(
+            title,
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ))
+    }
+    fn item(keys: &'static str, desc: &'static str) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("  {:<14}", keys), Style::default().fg(Color::Cyan)),
+            Span::raw(desc),
+        ])
+    }
+    vec![
+        section("Navigation"),
+        item("j/k  ↑/↓", "Move selection (issue list or sidebar)"),
+        item("h/l  ←/→", "Move focus between panes"),
+        item("Tab", "Cycle focus: sidebar → list → detail"),
+        item("Enter", "Sidebar: apply filter · List: show issue detail"),
+        Line::from(""),
+        section("Views (press g, then key)"),
+        item("g a", "All issues (clears filters)"),
+        item("g p", "Project view"),
+        item("g i", "Iteration view"),
+        item("g b", "Board (kanban columns)"),
+        item("g B", "Backlog filter"),
+        item("g m", "Mine (assigned to you)"),
+        item("g k", "Blocked filter"),
+        item("g A", "Activity feed"),
+        Line::from(""),
+        section("Filters (press f, then key)"),
+        item("f x", "Clear filters, return to all issues"),
+        item("f s", "Then b/t/i/r/d to filter by state"),
+        item("f b", "Blocked issues only"),
+        item("f d", "Due within 7 days"),
+        item("f D", "Overdue"),
+        item("f P", "Focus sidebar to pick project"),
+        item("f l", "Cycle label filter"),
+        item("f a", "Assigned to me"),
+        item("f p", "Cycle priority filter"),
+        Line::from(""),
+        section("Issue list actions"),
+        item("s / S", "Cycle issue state forward / backward"),
+        item("n", "Create issue (opens CLI hint)"),
+        Line::from(""),
+        section("Other"),
+        item("r", "Refresh data from daemon"),
+        item("/ or :", "Command palette"),
+        item("?", "Toggle this help"),
+        item("q", "Quit"),
+    ]
 }
 
 fn render_error_overlay(frame: &mut Frame, area: Rect, msg: &str) {
