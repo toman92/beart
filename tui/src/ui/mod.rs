@@ -719,7 +719,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("g B", "Backlog filter"),
         item("g m", "Mine (assigned to you)"),
         item("g k", "Blocked filter"),
-        item("g A", "Activity feed"),
+        item("g A", "Global activity feed (j/k scroll)"),
         Line::from(""),
         section("Filters (press f, then key)"),
         item("f x", "Clear filters, return to all issues"),

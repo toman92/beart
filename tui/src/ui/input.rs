@@ -25,53 +25,95 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             app.help_visible_lines = 0;
         }
         KeyCode::Char('j') | KeyCode::Down => {
-            match app.focus {
-                FocusPane::IssueList => {
-                    let next = app.selected_issue_idx.saturating_add(1).min(
-                        app.issues.len().saturating_sub(1),
-                    );
-                    app.select_issue(next);
+            if app.view == View::Activity {
+                match app.focus {
+                    FocusPane::Sidebar => {
+                        let items = app.sidebar_entries().len();
+                        app.sidebar_selected =
+                            app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
+                    }
+                    _ => {
+                        app.activity_selected = app
+                            .activity_selected
+                            .saturating_add(1)
+                            .min(app.detail_activities.len().saturating_sub(1));
+                    }
                 }
-                FocusPane::Sidebar => {
-                    let items = app.sidebar_entries().len();
-                    app.sidebar_selected =
-                        app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
+            } else {
+                match app.focus {
+                    FocusPane::IssueList => {
+                        let next = app.selected_issue_idx.saturating_add(1).min(
+                            app.issues.len().saturating_sub(1),
+                        );
+                        app.select_issue(next);
+                    }
+                    FocusPane::Sidebar => {
+                        let items = app.sidebar_entries().len();
+                        app.sidebar_selected =
+                            app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         KeyCode::Char('k') | KeyCode::Up => {
-            match app.focus {
-                FocusPane::IssueList => {
-                    let next = app.selected_issue_idx.saturating_sub(1);
-                    app.select_issue(next);
+            if app.view == View::Activity {
+                match app.focus {
+                    FocusPane::Sidebar => {
+                        app.sidebar_selected = app.sidebar_selected.saturating_sub(1);
+                    }
+                    _ => {
+                        app.activity_selected = app.activity_selected.saturating_sub(1);
+                    }
                 }
-                FocusPane::Sidebar => {
-                    app.sidebar_selected = app.sidebar_selected.saturating_sub(1);
+            } else {
+                match app.focus {
+                    FocusPane::IssueList => {
+                        let next = app.selected_issue_idx.saturating_sub(1);
+                        app.select_issue(next);
+                    }
+                    FocusPane::Sidebar => {
+                        app.sidebar_selected = app.sidebar_selected.saturating_sub(1);
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         KeyCode::Char('h') | KeyCode::Left => {
-            app.focus = match app.focus {
-                FocusPane::Detail => FocusPane::IssueList,
-                FocusPane::IssueList => FocusPane::Sidebar,
-                FocusPane::Sidebar => FocusPane::Sidebar,
-            };
+            if app.view == View::Activity {
+                app.focus = FocusPane::Sidebar;
+            } else {
+                app.focus = match app.focus {
+                    FocusPane::Detail => FocusPane::IssueList,
+                    FocusPane::IssueList => FocusPane::Sidebar,
+                    FocusPane::Sidebar => FocusPane::Sidebar,
+                };
+            }
         }
         KeyCode::Char('l') | KeyCode::Right => {
-            app.focus = match app.focus {
-                FocusPane::Sidebar => FocusPane::IssueList,
-                FocusPane::IssueList => FocusPane::Detail,
-                FocusPane::Detail => FocusPane::Detail,
-            };
+            if app.view == View::Activity {
+                app.focus = FocusPane::Detail;
+            } else {
+                app.focus = match app.focus {
+                    FocusPane::Sidebar => FocusPane::IssueList,
+                    FocusPane::IssueList => FocusPane::Detail,
+                    FocusPane::Detail => FocusPane::Detail,
+                };
+            }
         }
         KeyCode::Tab => {
-            app.focus = match app.focus {
-                FocusPane::Sidebar => FocusPane::IssueList,
-                FocusPane::IssueList => FocusPane::Detail,
-                FocusPane::Detail => FocusPane::Sidebar,
-            };
+            if app.view == View::Activity {
+                app.focus = match app.focus {
+                    FocusPane::Sidebar => FocusPane::Detail,
+                    FocusPane::Detail | FocusPane::IssueList => FocusPane::Sidebar,
+                };
+            } else {
+                app.focus = match app.focus {
+                    FocusPane::Sidebar => FocusPane::IssueList,
+                    FocusPane::IssueList => FocusPane::Detail,
+                    FocusPane::Detail => FocusPane::Sidebar,
+                };
+            }
         }
         KeyCode::Enter => {
             match app.focus {
@@ -183,7 +225,7 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
             true
         }
         KeyCode::Char('A') => {
-            app.view = View::Activity;
+            app.enter_activity_view();
             true
         }
         _ => false,
@@ -299,6 +341,7 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
                             }
                             View::Project => app.enter_project_view(),
                             View::Iteration => app.enter_iteration_view(),
+                            View::Activity => app.enter_activity_view(),
                             other => {
                                 app.view = other;
                                 let _ = app.fetch_all_issues();

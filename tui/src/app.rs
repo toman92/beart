@@ -104,6 +104,8 @@ pub struct App {
     pub sidebar_selected: usize,
     pub issue_list_state: ListState,
     pub sidebar_list_state: ListState,
+    pub activity_selected: usize,
+    pub activity_list_state: ListState,
     pub detail_issue: Option<proto::IssueGetResult>,
     pub detail_activities: Vec<proto::Activity>,
     pub detail_comments: Vec<proto::IssueComment>,
@@ -267,6 +269,8 @@ impl App {
             sidebar_selected: 0,
             issue_list_state: ListState::default(),
             sidebar_list_state: ListState::default(),
+            activity_selected: 0,
+            activity_list_state: ListState::default(),
             detail_issue: None,
             detail_activities: Vec::new(),
             detail_comments: Vec::new(),
@@ -356,6 +360,54 @@ impl App {
             .call_typed(proto::METHOD_AUDIT_LIST_ACTIVITIES, Some(params_value))?;
         self.detail_activities = result.items;
         Ok(())
+    }
+
+    pub fn fetch_global_activities(&mut self) -> Result<()> {
+        let params = proto::AuditListActivitiesParams {
+            issue_id: None,
+            page: proto::PageRequest {
+                limit: 100,
+                cursor: None,
+                sort: Some("created_at".into()),
+                order: Some("desc".into()),
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::PageResponse<proto::Activity> = self
+            .client
+            .call_typed(proto::METHOD_AUDIT_LIST_ACTIVITIES, Some(params_value))?;
+        self.detail_activities = result.items;
+        if self.activity_selected >= self.detail_activities.len() {
+            self.activity_selected = self.detail_activities.len().saturating_sub(1);
+        }
+        Ok(())
+    }
+
+    pub fn enter_activity_view(&mut self) {
+        self.view = View::Activity;
+        self.focus = FocusPane::Detail;
+        self.activity_selected = 0;
+        match self.fetch_global_activities() {
+            Ok(()) => self.set_status(format!(
+                "Activity feed (global) — {} events · j/k scroll",
+                self.detail_activities.len()
+            )),
+            Err(e) => self.handle_client_error("load activity feed", e),
+        }
+    }
+
+    pub fn activity_issue_label(&self, issue_id: &Option<String>) -> String {
+        issue_id
+            .as_ref()
+            .map(|id| {
+                self.issues
+                    .iter()
+                    .find(|i| &i.id == id)
+                    .map(|i| i.issue_key.clone())
+                    .unwrap_or_else(|| abbreviate_actor_id(id))
+            })
+            .unwrap_or_else(|| "—".into())
     }
 
     pub fn fetch_issue_comments(&mut self, issue_id: &str) -> Result<()> {
@@ -485,7 +537,11 @@ impl App {
         if let Err(e) = self.fetch_labels() {
             self.handle_client_error("load labels", e);
         }
-        if let Some(detail) = &self.detail_issue {
+        if self.view == View::Activity {
+            if let Err(e) = self.fetch_global_activities() {
+                self.handle_client_error("refresh activity feed", e);
+            }
+        } else if let Some(detail) = &self.detail_issue {
             let issue_id = detail.issue.id.clone();
             if let Err(e) = self.load_issue_detail(&issue_id) {
                 self.handle_client_error("refresh issue detail", e);
