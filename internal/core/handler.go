@@ -30,6 +30,14 @@ func NewCoreHandler(db *DB, store *Store, search *SearchEngine, writer *Writer, 
 	}
 }
 
+func (h *CoreHandler) resolveIssueID(q Querier, idOrKey string) (string, *proto.RPCError) {
+	issue, err := h.store.GetIssue(q, idOrKey)
+	if err != nil {
+		return "", proto.ErrNotFound("issue", idOrKey)
+	}
+	return issue.ID, nil
+}
+
 func readDB(db *DB) *sql.DB {
 	return db.Readers[0]
 }
@@ -222,10 +230,11 @@ func (h *CoreHandler) handleIssueGet(ctx context.Context, rc proto.RequestContex
 	if err != nil {
 		return nil, proto.ErrNotFound("issue", params.IssueID)
 	}
-	children, _ := h.store.GetIssueChildren(rdb, params.IssueID)
-	blocking, _ := h.store.GetIssueBlocking(rdb, params.IssueID)
-	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, params.IssueID)
-	labels, _ := h.store.GetIssueLabels(rdb, params.IssueID)
+	issueID := issue.ID
+	children, _ := h.store.GetIssueChildren(rdb, issueID)
+	blocking, _ := h.store.GetIssueBlocking(rdb, issueID)
+	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, issueID)
+	labels, _ := h.store.GetIssueLabels(rdb, issueID)
 	var parent *proto.Issue
 	if issue.ParentID != nil {
 		parent, _ = h.store.GetIssue(rdb, *issue.ParentID)
@@ -251,7 +260,12 @@ func (h *CoreHandler) handleIssueGetTree(ctx context.Context, rc proto.RequestCo
 	if params.Depth <= 0 {
 		params.Depth = 10
 	}
-	tree, rpcErr := h.buildIssueTree(readDB(h.db), params.IssueID, 0, params.Depth)
+	rdb := readDB(h.db)
+	issueID, rpcErr := h.resolveIssueID(rdb, params.IssueID)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	tree, rpcErr := h.buildIssueTree(rdb, issueID, 0, params.Depth)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -313,8 +327,12 @@ func (h *CoreHandler) handleDependencyList(ctx context.Context, rc proto.Request
 		return nil, proto.ErrValidation("params", "invalid JSON")
 	}
 	rdb := readDB(h.db)
-	blocking, _ := h.store.GetIssueBlocking(rdb, params.IssueID)
-	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, params.IssueID)
+	issueID, rpcErr := h.resolveIssueID(rdb, params.IssueID)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	blocking, _ := h.store.GetIssueBlocking(rdb, issueID)
+	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, issueID)
 	return reply(proto.DependencyListResult{
 		Blocking:  blocking,
 		BlockedBy: blockedBy,
@@ -326,7 +344,12 @@ func (h *CoreHandler) handleCommentList(ctx context.Context, rc proto.RequestCon
 	if req.Params != nil {
 		json.Unmarshal(req.Params, &params)
 	}
-	comments, err := h.store.ListComments(readDB(h.db), params.IssueID, params.Limit)
+	rdb := readDB(h.db)
+	issueID, rpcErr := h.resolveIssueID(rdb, params.IssueID)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	comments, err := h.store.ListComments(rdb, issueID, params.Limit)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
 	}
@@ -377,7 +400,16 @@ func (h *CoreHandler) handleAuditListActivities(ctx context.Context, rc proto.Re
 	if req.Params != nil {
 		json.Unmarshal(req.Params, &params)
 	}
-	activities, err := h.store.ListActivities(readDB(h.db), params.IssueID, params.Limit, params.Cursor)
+	rdb := readDB(h.db)
+	issueID := params.IssueID
+	if issueID != "" {
+		var rpcErr *proto.RPCError
+		issueID, rpcErr = h.resolveIssueID(rdb, params.IssueID)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
+	activities, err := h.store.ListActivities(rdb, issueID, params.Limit, params.Cursor)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
 	}
