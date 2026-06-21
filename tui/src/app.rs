@@ -70,6 +70,22 @@ pub struct QuickFilter {
     pub overdue: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarEntryKind {
+    Header,
+    Project,
+    Iteration,
+    Label,
+}
+
+#[derive(Debug, Clone)]
+pub struct SidebarEntry {
+    pub label: String,
+    pub kind: SidebarEntryKind,
+    pub id: Option<String>,
+    pub header_count: usize,
+}
+
 pub struct App {
     pub client: Client,
     socket_path: String,
@@ -478,6 +494,129 @@ impl App {
         self.set_status("Reconnected to daemon".into());
         self.refresh_data();
         Ok(())
+    }
+
+    pub fn sidebar_entries(&self) -> Vec<SidebarEntry> {
+        let mut items = Vec::new();
+        items.push(SidebarEntry {
+            label: "Projects".into(),
+            kind: SidebarEntryKind::Header,
+            id: None,
+            header_count: self.projects.len(),
+        });
+        for p in &self.projects {
+            items.push(SidebarEntry {
+                label: format!("  {}", p.identifier),
+                kind: SidebarEntryKind::Project,
+                id: Some(p.id.clone()),
+                header_count: 0,
+            });
+        }
+        items.push(SidebarEntry {
+            label: "Iterations".into(),
+            kind: SidebarEntryKind::Header,
+            id: None,
+            header_count: self.iterations.len(),
+        });
+        for i in &self.iterations {
+            items.push(SidebarEntry {
+                label: format!("  {}", i.name),
+                kind: SidebarEntryKind::Iteration,
+                id: Some(i.id.clone()),
+                header_count: 0,
+            });
+        }
+        items.push(SidebarEntry {
+            label: "Labels".into(),
+            kind: SidebarEntryKind::Header,
+            id: None,
+            header_count: self.labels.len(),
+        });
+        for l in &self.labels {
+            items.push(SidebarEntry {
+                label: format!("  {}", l.name),
+                kind: SidebarEntryKind::Label,
+                id: Some(l.id.clone()),
+                header_count: 0,
+            });
+        }
+        items
+    }
+
+    pub fn format_active_filters(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(ref pid) = self.quick_filters.project_id {
+            let name = self
+                .projects
+                .iter()
+                .find(|p| &p.id == pid)
+                .map(|p| p.identifier.clone())
+                .unwrap_or_else(|| pid[..8.min(pid.len())].to_string());
+            parts.push(format!("project {name}"));
+        }
+        if let Some(ref iid) = self.quick_filters.iteration_id {
+            let name = self
+                .iterations
+                .iter()
+                .find(|i| &i.id == iid)
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| iid[..8.min(iid.len())].to_string());
+            parts.push(format!("iteration {name}"));
+        }
+        if let Some(ref lid) = self.quick_filters.label_id {
+            let name = self
+                .labels
+                .iter()
+                .find(|l| &l.id == lid)
+                .map(|l| l.name.clone())
+                .unwrap_or_else(|| lid[..8.min(lid.len())].to_string());
+            parts.push(format!("label {name}"));
+        }
+        if let Some(ref state) = self.quick_filters.state {
+            parts.push(format!("state {state}"));
+        }
+        if self.quick_filters.blocked == Some(true) {
+            parts.push("blocked".into());
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(format!("Filter: {}", parts.join(", ")))
+        }
+    }
+
+    /// Apply filter from the currently selected sidebar row. Returns true if applied.
+    pub fn apply_sidebar_selection(&mut self) -> bool {
+        let entry = match self.sidebar_entries().get(self.sidebar_selected) {
+            Some(e) => e.clone(),
+            None => return false,
+        };
+        match entry.kind {
+            SidebarEntryKind::Header => return false,
+            SidebarEntryKind::Project => {
+                self.quick_filters.project_id = entry.id.clone();
+                let name = entry.label.trim();
+                self.set_status(format!("Filter: project {name}"));
+            }
+            SidebarEntryKind::Iteration => {
+                self.quick_filters.iteration_id = entry.id.clone();
+                let name = entry.label.trim();
+                self.set_status(format!("Filter: iteration {name}"));
+            }
+            SidebarEntryKind::Label => {
+                self.quick_filters.label_id = entry.id.clone();
+                let name = entry.label.trim();
+                self.set_status(format!("Filter: label {name}"));
+            }
+        }
+        self.selected_issue_idx = 0;
+        if let Err(e) = self.fetch_all_issues() {
+            self.handle_client_error("load issues", e);
+            return false;
+        }
+        self.select_issue(0);
+        self.focus = FocusPane::IssueList;
+        true
     }
 
     pub fn select_issue(&mut self, idx: usize) {

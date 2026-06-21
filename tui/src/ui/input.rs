@@ -29,7 +29,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                     app.select_issue(next);
                 }
                 FocusPane::Sidebar => {
-                    let items = count_sidebar_items(app);
+                    let items = app.sidebar_entries().len();
                     app.sidebar_selected =
                         app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
                 }
@@ -70,9 +70,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             };
         }
         KeyCode::Enter => {
-            if app.issues.get(app.selected_issue_idx).is_some() {
-                app.select_issue(app.selected_issue_idx);
-                app.focus = FocusPane::Detail;
+            match app.focus {
+                FocusPane::Sidebar => {
+                    app.apply_sidebar_selection();
+                }
+                FocusPane::IssueList => {
+                    if app.issues.get(app.selected_issue_idx).is_some() {
+                        app.select_issue(app.selected_issue_idx);
+                        app.focus = FocusPane::Detail;
+                    }
+                }
+                FocusPane::Detail => {}
             }
         }
         KeyCode::Char('r') => {
@@ -320,8 +328,4 @@ fn cycle_state(app: &mut App, issue: &proto::Issue, reverse: bool) {
             app.set_status(format!("Serialization error: {}", e));
         }
     }
-}
-
-fn count_sidebar_items(app: &App) -> usize {
-    3 + app.projects.len() + app.iterations.len() + app.labels.len()
 }
