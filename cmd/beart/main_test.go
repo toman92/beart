@@ -45,7 +45,7 @@ socket_path = "/run/user/1000/test.sock"
 data_dir = "/home/user/.local/share/test"
 
 [security]
-token = "bt_testtoken123"
+user_token = "bt_testtoken123"
 hmac_key = "abcdef1234567890"
 install_id = "550e8400-e29b-41d4-a716-446655440000"
 `
@@ -62,8 +62,8 @@ install_id = "550e8400-e29b-41d4-a716-446655440000"
 	if cfg.Daemon.DataDir != "/home/user/.local/share/test" {
 		t.Errorf("DataDir = %q, want %q", cfg.Daemon.DataDir, "/home/user/.local/share/test")
 	}
-	if cfg.Security.Token != "bt_testtoken123" {
-		t.Errorf("Token = %q, want %q", cfg.Security.Token, "bt_testtoken123")
+	if cfg.Security.UserToken != "bt_testtoken123" {
+		t.Errorf("Token = %q, want %q", cfg.Security.UserToken, "bt_testtoken123")
 	}
 	if cfg.Security.HMACKey != "abcdef1234567890" {
 		t.Errorf("HMACKey = %q, want %q", cfg.Security.HMACKey, "abcdef1234567890")
@@ -75,7 +75,7 @@ install_id = "550e8400-e29b-41d4-a716-446655440000"
 
 func TestParseConfigDefaults(t *testing.T) {
 	config := `[security]
-token = "bt_test"
+user_token = "bt_test"
 `
 	r := strings.NewReader(config)
 	cfg, err := parseConfig(r)
@@ -119,8 +119,8 @@ func TestWriteConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-parse config error: %v", err)
 	}
-	if cfg.Security.Token != token {
-		t.Errorf("Token = %q, want %q", cfg.Security.Token, token)
+	if cfg.Security.UserToken != token {
+		t.Errorf("Token = %q, want %q", cfg.Security.UserToken, token)
 	}
 }
 
