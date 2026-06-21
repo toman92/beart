@@ -404,6 +404,14 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID str
 	if p.ProjectID == "" {
 		return nil, proto.ErrValidation("project_id", "required")
 	}
+	project, err := w.store.GetProject(tx, p.ProjectID)
+	if err != nil {
+		return nil, proto.ErrNotFound("project", p.ProjectID)
+	}
+	if project.DeletedAt != nil {
+		return nil, proto.ErrNotFound("project", p.ProjectID)
+	}
+	p.ProjectID = project.ID
 	if p.Title == "" {
 		return nil, proto.ErrValidation("title", "required")
 	}

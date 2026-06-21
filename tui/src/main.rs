@@ -18,17 +18,24 @@ fn main() -> Result<()> {
     let token = std::env::var("BEART_TOKEN").unwrap_or_else(|_| {
         let config_path = dirs_config_toml();
         if let Ok(content) = std::fs::read_to_string(&config_path) {
-            if let Some(line) = content.lines().next() {
-                return line.trim().to_string();
+            if let Some(t) = extract_user_token(&content) {
+                return t;
             }
         }
-        eprintln!("BEART_TOKEN not set and no config found at {}", config_path);
+        eprintln!("BEART_TOKEN not set and no user_token found in {}", config_path);
         std::process::exit(1);
     });
 
     let socket_path = std::env::var("BEART_SOCKET_PATH").unwrap_or_else(|_| {
         let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
-            .unwrap_or_else(|_| "/run/user/1000".to_string());
+            .unwrap_or_else(|_| {
+                let uid = std::fs::read_to_string("/proc/self/loginuid")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .map(|u| format!("/run/user/{}", u))
+                    .unwrap_or_else(|| "/run/user/1000".to_string());
+                uid
+            });
         format!("{}/local-tracker/core.sock", runtime_dir)
     });
 
@@ -163,4 +170,28 @@ fn dirs_config_toml() -> String {
     } else {
         "/etc/local-tracker/config.toml".to_string()
     }
+}
+
+fn extract_user_token(content: &str) -> Option<String> {
+    let mut in_security = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_security = trimmed == "[security]";
+            continue;
+        }
+        if in_security {
+            if let Some((key, val)) = trimmed.split_once('=') {
+                let key = key.trim();
+                let val = val.trim().trim_matches('"');
+                if key == "user_token" {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
 }
