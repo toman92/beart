@@ -153,17 +153,7 @@ fn priority_color(priority: &str) -> Color {
 }
 
 fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
-    let view_name = match app.view {
-        View::AllIssues => "All Issues",
-        View::Project => "Project",
-        View::Iteration => "Iteration",
-        View::Board => "Board",
-        View::Backlog => "Backlog",
-        View::Mine => "Mine",
-        View::Blocked => "Blocked",
-        View::Search => "Search",
-        View::Activity => "Activity",
-    };
+    let view_name = app.view_list_title();
 
     let title = if app.loading {
         format!(" {} (loading...)", view_name)

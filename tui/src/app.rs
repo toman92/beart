@@ -605,6 +605,156 @@ impl App {
         }
     }
 
+    pub fn view_list_title(&self) -> String {
+        match self.view {
+            View::AllIssues => "All Issues".into(),
+            View::Project => self
+                .quick_filters
+                .project_id
+                .as_ref()
+                .and_then(|pid| self.projects.iter().find(|p| &p.id == pid))
+                .map(|p| format!("Project: {}", p.identifier))
+                .unwrap_or_else(|| "Project".into()),
+            View::Iteration => self
+                .quick_filters
+                .iteration_id
+                .as_ref()
+                .and_then(|iid| self.iterations.iter().find(|i| &i.id == iid))
+                .map(|i| format!("Iteration: {}", i.name))
+                .unwrap_or_else(|| "Iteration".into()),
+            View::Board => "Board".into(),
+            View::Backlog => "Backlog".into(),
+            View::Mine => "Mine".into(),
+            View::Blocked => "Blocked".into(),
+            View::Search => "Search".into(),
+            View::Activity => "Activity".into(),
+        }
+    }
+
+    /// Project for `g p`: active filter, sidebar selection, or first project.
+    pub fn resolve_current_project_id(&self) -> Option<String> {
+        if let Some(ref pid) = self.quick_filters.project_id {
+            if self.projects.iter().any(|p| &p.id == pid) {
+                return Some(pid.clone());
+            }
+        }
+        if let Some(entry) = self.sidebar_entries().get(self.sidebar_selected) {
+            match entry.kind {
+                SidebarEntryKind::Project => return entry.id.clone(),
+                SidebarEntryKind::Iteration => {
+                    if let Some(ref iid) = entry.id {
+                        if let Some(iter) = self.iterations.iter().find(|i| &i.id == iid) {
+                            return Some(iter.project_id.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.projects.first().map(|p| p.id.clone())
+    }
+
+    /// Iteration for `g i`: active filter, sidebar selection, in-date-range sprint, or first.
+    pub fn resolve_current_iteration_id(&self) -> Option<String> {
+        if let Some(ref iid) = self.quick_filters.iteration_id {
+            if self.iterations.iter().any(|i| &i.id == iid) {
+                return Some(iid.clone());
+            }
+        }
+        if let Some(entry) = self.sidebar_entries().get(self.sidebar_selected) {
+            if entry.kind == SidebarEntryKind::Iteration {
+                return entry.id.clone();
+            }
+        }
+
+        let project_id = self.resolve_current_project_id();
+        let today = Utc::now().date_naive();
+        let in_project = |i: &proto::Iteration| {
+            project_id
+                .as_ref()
+                .is_none_or(|pid| i.project_id == *pid)
+        };
+
+        if let Some(active) = self
+            .iterations
+            .iter()
+            .filter(|i| in_project(i))
+            .find(|i| iteration_contains_date(i, today))
+        {
+            return Some(active.id.clone());
+        }
+        if let Some(first) = self.iterations.iter().find(|i| in_project(i)) {
+            return Some(first.id.clone());
+        }
+        self.iterations.first().map(|i| i.id.clone())
+    }
+
+    pub fn enter_project_view(&mut self) {
+        let Some(project_id) = self.resolve_current_project_id() else {
+            self.set_status("No projects — create via CLI".into());
+            return;
+        };
+        let identifier = self
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.identifier.clone())
+            .unwrap_or_else(|| "?".into());
+
+        self.view = View::Project;
+        self.quick_filters.state = None;
+        self.quick_filters.assignee_id = None;
+        self.quick_filters.blocked = None;
+        self.quick_filters.iteration_id = None;
+        self.quick_filters.project_id = Some(project_id);
+        self.set_status(format!("View: project {identifier}"));
+        self.focus = FocusPane::IssueList;
+        self.sync_sidebar_to_filters();
+        self.apply_filter_and_refetch();
+    }
+
+    pub fn enter_iteration_view(&mut self) {
+        let Some(iteration_id) = self.resolve_current_iteration_id() else {
+            self.set_status("No iterations — create via CLI".into());
+            return;
+        };
+        let (name, project_id) = self
+            .iterations
+            .iter()
+            .find(|i| i.id == iteration_id)
+            .map(|i| (i.name.clone(), Some(i.project_id.clone())))
+            .unwrap_or_else(|| ("?".into(), None));
+
+        self.view = View::Iteration;
+        self.quick_filters.state = None;
+        self.quick_filters.assignee_id = None;
+        self.quick_filters.blocked = None;
+        self.quick_filters.iteration_id = Some(iteration_id);
+        self.quick_filters.project_id = project_id;
+        self.set_status(format!("View: iteration {name}"));
+        self.focus = FocusPane::IssueList;
+        self.sync_sidebar_to_filters();
+        self.apply_filter_and_refetch();
+    }
+
+    fn sync_sidebar_to_filters(&mut self) {
+        let entries = self.sidebar_entries();
+        let idx = if let Some(ref pid) = self.quick_filters.project_id {
+            entries.iter().position(|e| {
+                e.kind == SidebarEntryKind::Project && e.id.as_deref() == Some(pid.as_str())
+            })
+        } else if let Some(ref iid) = self.quick_filters.iteration_id {
+            entries.iter().position(|e| {
+                e.kind == SidebarEntryKind::Iteration && e.id.as_deref() == Some(iid.as_str())
+            })
+        } else {
+            None
+        };
+        if let Some(i) = idx {
+            self.sidebar_selected = i;
+        }
+    }
+
     /// Apply filter from the currently selected sidebar row. Returns true if applied.
     pub fn apply_sidebar_selection(&mut self) -> bool {
         let entry = match self.sidebar_entries().get(self.sidebar_selected) {
@@ -615,11 +765,19 @@ impl App {
             SidebarEntryKind::Header => return false,
             SidebarEntryKind::Project => {
                 self.quick_filters.project_id = entry.id.clone();
+                self.quick_filters.iteration_id = None;
+                self.view = View::Project;
                 let name = entry.label.trim();
                 self.set_status(format!("Filter: project {name}"));
             }
             SidebarEntryKind::Iteration => {
                 self.quick_filters.iteration_id = entry.id.clone();
+                if let Some(ref iid) = entry.id {
+                    if let Some(iter) = self.iterations.iter().find(|i| &i.id == iid) {
+                        self.quick_filters.project_id = Some(iter.project_id.clone());
+                    }
+                }
+                self.view = View::Iteration;
                 let name = entry.label.trim();
                 self.set_status(format!("Filter: iteration {name}"));
             }
@@ -817,6 +975,15 @@ fn is_connection_error(err: &anyhow::Error) -> bool {
     }
     let msg = err.to_string().to_lowercase();
     msg.contains("connection closed") || msg.contains("timeout")
+}
+
+fn iteration_contains_date(iteration: &proto::Iteration, date: chrono::NaiveDate) -> bool {
+    let start = chrono::NaiveDate::parse_from_str(&iteration.start_date, "%Y-%m-%d").ok();
+    let end = chrono::NaiveDate::parse_from_str(&iteration.end_date, "%Y-%m-%d").ok();
+    match (start, end) {
+        (Some(s), Some(e)) => s <= date && date <= e,
+        _ => false,
+    }
 }
 
 fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
