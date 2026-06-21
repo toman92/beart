@@ -137,13 +137,11 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
             true
         }
         KeyCode::Char('p') => {
-            app.view = View::Project;
-            app.apply_filter_and_refetch();
+            app.enter_project_view();
             true
         }
         KeyCode::Char('i') => {
-            app.view = View::Iteration;
-            app.apply_filter_and_refetch();
+            app.enter_iteration_view();
             true
         }
         KeyCode::Char('b') => {
@@ -295,8 +293,17 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
             if let Some(action) = app.command_palette.selected_action() {
                 match action {
                     CommandAction::SwitchView(view) => {
-                        app.view = view;
-                        let _ = app.fetch_all_issues();
+                        match view {
+                            View::AllIssues => {
+                                app.reset_to_all_issues(true, "All issues");
+                            }
+                            View::Project => app.enter_project_view(),
+                            View::Iteration => app.enter_iteration_view(),
+                            other => {
+                                app.view = other;
+                                let _ = app.fetch_all_issues();
+                            }
+                        }
                     }
                     CommandAction::Refresh => {
                         app.refresh();
