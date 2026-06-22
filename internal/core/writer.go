@@ -516,10 +516,11 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID str
 	if err := w.store.CreateIssue(tx, issue); err != nil {
 		return nil, toRPC(err)
 	}
-	if rpcErr := w.validateIssueLabels(tx, p.ProjectID, p.Labels); rpcErr != nil {
+	labelIDs, rpcErr := w.resolveLabelIDs(tx, p.ProjectID, p.Labels, p.LabelNames, actorID)
+	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	for _, labelID := range p.Labels {
+	for _, labelID := range labelIDs {
 		if err := w.store.AssignLabel(tx, id, labelID); err != nil {
 			return nil, toRPC(err)
 		}
@@ -588,11 +589,16 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 	if err != nil {
 		return nil, proto.ErrNotFound("issue", issueID)
 	}
-	if p.Labels != nil {
-		if rpcErr := w.validateIssueLabels(tx, issue.ProjectID, p.Labels); rpcErr != nil {
+	if p.Labels != nil || len(p.LabelNames) > 0 {
+		ids := []string{}
+		if p.Labels != nil {
+			ids = p.Labels
+		}
+		labelIDs, rpcErr := w.resolveLabelIDs(tx, issue.ProjectID, ids, p.LabelNames, actorID)
+		if rpcErr != nil {
 			return nil, rpcErr
 		}
-		if err := w.store.ReplaceIssueLabels(tx, issueID, p.Labels); err != nil {
+		if err := w.store.ReplaceIssueLabels(tx, issueID, labelIDs); err != nil {
 			return nil, toRPC(err)
 		}
 	}
@@ -1065,18 +1071,36 @@ func (w *Writer) execLabelCreate(tx *sql.Tx, params json.RawMessage, actorID str
 	if p.Name == "" {
 		return nil, proto.ErrValidation("name", "required")
 	}
+	name, rpcErr := normalizeLabelName(p.Name)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if existing, err := w.getLabelByProjectAndName(tx, p.ProjectID, name); err == nil {
+		return reply(existing)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	color := p.Color
+	if color == "" {
+		color = defaultLabelColor
+	}
 	now := NowMS()
 	id := NewUUIDv7()
 	label := &proto.Label{
 		ID:        id,
 		ProjectID: p.ProjectID,
-		Name:      p.Name,
-		Color:     p.Color,
+		Name:      name,
+		Color:     color,
 		Version:   1,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
 	if err := w.store.CreateLabel(tx, label); err != nil {
+		if isUniqueConstraint(err) {
+			if existing, getErr := w.getLabelByProjectAndName(tx, p.ProjectID, name); getErr == nil {
+				return reply(existing)
+			}
+		}
 		return nil, toRPC(err)
 	}
 	act := &proto.Activity{
@@ -1149,10 +1173,11 @@ func (w *Writer) execLabelAssign(tx *sql.Tx, params json.RawMessage, actorID str
 	}
 	issueID := issue.ID
 
-	if rpcErr := w.validateIssueLabels(tx, issue.ProjectID, p.LabelIDs); rpcErr != nil {
+	labelIDs, rpcErr := w.resolveLabelIDs(tx, issue.ProjectID, p.LabelIDs, p.LabelNames, actorID)
+	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	for _, lid := range p.LabelIDs {
+	for _, lid := range labelIDs {
 		if err := w.store.AssignLabel(tx, issueID, lid); err != nil {
 			return nil, toRPC(err)
 		}
@@ -1184,7 +1209,16 @@ func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage, actorID s
 	}
 	issueID := issue.ID
 
-	for _, lid := range p.LabelIDs {
+	removeIDs := append([]string{}, p.LabelIDs...)
+	if len(p.LabelNames) > 0 {
+		nameIDs, rpcErr := w.resolveLabelNamesToIDs(tx, issue.ProjectID, p.LabelNames)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		removeIDs = append(removeIDs, nameIDs...)
+	}
+
+	for _, lid := range removeIDs {
 		if err := w.store.UnassignLabel(tx, issueID, lid); err != nil {
 			return nil, toRPC(err)
 		}

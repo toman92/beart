@@ -340,6 +340,7 @@ func createIssueTool() *RegisteredTool {
 					"assignee_id":     map[string]any{"type": "string", "description": "Actor UUID to assign"},
 					"due_date":        map[string]any{"type": "string", "description": "Due date (YYYY-MM-DD)"},
 					"labels":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to attach"},
+					"label_names":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label names to attach (created if missing)"},
 					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
 				},
 				"required": []string{"project_id", "title"},
@@ -357,6 +358,7 @@ func createIssueTool() *RegisteredTool {
 				AssigneeID:     stringPtrArg(args, "assignee_id"),
 				DueDate:        stringPtrArg(args, "due_date"),
 				Labels:         stringSliceArg(args, "labels"),
+				LabelNames:     stringSliceArg(args, "label_names"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			result := &proto.Issue{}
@@ -384,6 +386,7 @@ func updateIssueTool() *RegisteredTool {
 					"due_date":         map[string]any{"type": "string", "description": "Due date (YYYY-MM-DD)"},
 					"iteration_id":     map[string]any{"type": "string", "description": "Iteration UUID"},
 					"labels":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to set"},
+					"label_names":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label names to set (created if missing)"},
 					"expected_version": map[string]any{"type": "number", "description": "Optimistic concurrency version"},
 					"idempotency_key":  map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
 				},
@@ -400,6 +403,7 @@ func updateIssueTool() *RegisteredTool {
 				DueDate:         stringPtrArg(args, "due_date"),
 				IterationID:     stringPtrArg(args, "iteration_id"),
 				Labels:          stringSliceArg(args, "labels"),
+				LabelNames:      stringSliceArg(args, "label_names"),
 				ExpectedVersion: intArg(args, "expected_version"),
 				IdempotencyKey:  stringArg(args, "idempotency_key"),
 			}
@@ -835,13 +839,15 @@ func manageLabelsTool() *RegisteredTool {
 	return &RegisteredTool{
 		Definition: ToolDefinition{
 			Name:        "manage_labels",
-			Description: "Add or remove labels on an issue",
+			Description: "Add or remove labels on an issue by ID or name",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"issue_id":      map[string]any{"type": "string", "description": "Issue UUID or key (e.g. BRT-47)"},
-					"add_labels":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to add"},
-					"remove_labels": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to remove"},
+					"issue_id":           map[string]any{"type": "string", "description": "Issue UUID or key (e.g. BRT-47)"},
+					"add_labels":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to add"},
+					"add_label_names":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label names to add (created if missing)"},
+					"remove_labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label IDs to remove"},
+					"remove_label_names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label names to remove"},
 				},
 				"required": []string{"issue_id"},
 			},
@@ -849,34 +855,40 @@ func manageLabelsTool() *RegisteredTool {
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			issueID := issueRefArg(args)
 			addLabels := stringSliceArg(args, "add_labels")
+			addLabelNames := stringSliceArg(args, "add_label_names")
 			removeLabels := stringSliceArg(args, "remove_labels")
+			removeLabelNames := stringSliceArg(args, "remove_label_names")
 
-			if len(addLabels) > 0 {
+			if len(addLabels) > 0 || len(addLabelNames) > 0 {
 				assignParams := proto.LabelAssignParams{
-					IssueID:  issueID,
-					LabelIDs: addLabels,
+					IssueID:    issueID,
+					LabelIDs:   addLabels,
+					LabelNames: addLabelNames,
 				}
 				if tr := callDaemon(ctx, s, proto.MethodLabelAssign, assignParams, nil); tr != nil {
 					return tr
 				}
 			}
-			if len(removeLabels) > 0 {
+			if len(removeLabels) > 0 || len(removeLabelNames) > 0 {
 				unassignParams := proto.LabelUnassignParams{
-					IssueID:  issueID,
-					LabelIDs: removeLabels,
+					IssueID:    issueID,
+					LabelIDs:   removeLabels,
+					LabelNames: removeLabelNames,
 				}
 				if tr := callDaemon(ctx, s, proto.MethodLabelUnassign, unassignParams, nil); tr != nil {
 					return tr
 				}
 			}
 
-			added := len(addLabels)
-			removed := len(removeLabels)
+			added := len(addLabels) + len(addLabelNames)
+			removed := len(removeLabels) + len(removeLabelNames)
 			label := fmt.Sprintf("Labels updated on %s: %d added, %d removed", refShort(issueID), added, removed)
 			return toolResultFromAny(label, map[string]any{
-				"issue_id":      issueID,
-				"add_labels":    addLabels,
-				"remove_labels": removeLabels,
+				"issue_id":           issueID,
+				"add_labels":         addLabels,
+				"add_label_names":    addLabelNames,
+				"remove_labels":      removeLabels,
+				"remove_label_names": removeLabelNames,
 			})
 		},
 	}
@@ -1134,7 +1146,7 @@ func createLabelTool() *RegisteredTool {
 	return &RegisteredTool{
 		Definition: ToolDefinition{
 			Name:        "create_label",
-			Description: "Create a label in a project",
+			Description: "Create a label in a project (returns existing label if name already exists)",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

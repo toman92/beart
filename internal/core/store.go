@@ -608,6 +608,18 @@ func (s *Store) GetLabel(q Querier, id string) (*proto.Label, error) {
 	return &l, nil
 }
 
+func (s *Store) GetLabelByProjectAndName(q Querier, projectID, name string) (*proto.Label, error) {
+	var l proto.Label
+	err := q.QueryRow(
+		`SELECT id, project_id, name, color, version, created_at, updated_at
+		 FROM labels WHERE project_id = ? AND name = ?`, projectID, name,
+	).Scan(&l.ID, &l.ProjectID, &l.Name, &l.Color, &l.Version, &l.CreatedAt, &l.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
 func (s *Store) UpdateLabel(q Querier, id string, updates map[string]interface{}, expectedVersion int) (int, error) {
 	if expectedVersion > 0 {
 		var cur int
