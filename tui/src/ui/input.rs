@@ -52,10 +52,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             } else {
                 match app.focus {
                     FocusPane::IssueList => {
-                        let next = app.selected_issue_idx.saturating_add(1).min(
-                            app.issues.len().saturating_sub(1),
-                        );
-                        app.select_issue(next);
+                        app.issue_scroll_down();
                     }
                     FocusPane::Detail => app.detail_scroll_down(),
                     FocusPane::Sidebar => {
@@ -177,6 +174,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                 app.load_more_activities();
             } else {
                 app.set_status("No more activity events".into());
+            }
+        }
+        KeyCode::Char(']')
+            if app.shows_paginated_issue_list() && app.focus == FocusPane::IssueList =>
+        {
+            if app.has_more_issues() {
+                app.load_more_issues();
+            } else {
+                app.set_status("No more issues".into());
             }
         }
         KeyCode::Char('}') | KeyCode::Char(']')

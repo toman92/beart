@@ -161,13 +161,19 @@ fn priority_color(priority: &str) -> Color {
 fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
     let view_name = app.view_list_title();
 
+    let count_label = if app.has_more_issues() {
+        format!("{}+", app.issues.len())
+    } else {
+        app.issues.len().to_string()
+    };
+
     let title = if app.loading {
         format!(" {} (loading...) · {}", view_name, app.format_sort_label())
     } else {
         format!(
             " {} ({}) · {}",
             view_name,
-            app.issues.len(),
+            count_label,
             app.format_sort_label()
         )
     };
@@ -800,6 +806,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("f p", "Cycle priority filter"),
         Line::from(""),
         section("Issue list actions"),
+        item("]", "Load more issues (when available)"),
         item("s / S", "Cycle issue state forward / backward"),
         item("a", "Cycle assignee (unassigned → me)"),
         item("l", "Toggle label on issue (cycles project labels)"),
