@@ -1224,7 +1224,8 @@ func deleteIssueTool() *RegisteredTool {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"issue_id":        map[string]any{"type": "string", "description": "Issue UUID"},
+					"issue_id":        map[string]any{"type": "string", "description": "Issue UUID or key (e.g. BRT-47)"},
+					"issue_key":       map[string]any{"type": "string", "description": "Alias for issue_id — issue key (e.g. BRT-47)"},
 					"idempotency_key": map[string]any{"type": "string", "description": "Idempotency key"},
 				},
 				"required": []string{"issue_id"},
@@ -1238,7 +1239,7 @@ func deleteIssueTool() *RegisteredTool {
 			if tr := callDaemon(ctx, s, proto.MethodIssueDelete, params, nil); tr != nil {
 				return tr
 			}
-			return textResult(fmt.Sprintf("Deleted issue %s", params.IssueID))
+			return textResult(fmt.Sprintf("Deleted issue %s", refShort(params.IssueID)))
 		},
 	}
 }

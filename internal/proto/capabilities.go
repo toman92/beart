@@ -15,12 +15,12 @@ func DefaultAgentCapabilities() CapabilitySet {
 	return CapabilitySet{
 		Allow: []string{
 			"issue.*", "dependency.*", "comment.*", "label.*",
-			"search.*", "iteration.*", "project.get", "project.list",
+			"search.*", "iteration.*", "project.*",
 			"audit.list_activities",
 		},
 		Deny: []string{
-			"project.delete", "project.restore",
-			"issue.delete", "issue.restore", "issue.reparent",
+			"project.restore",
+			"issue.restore", "issue.reparent",
 			"agent.*", "daemon.*", "audit.verify",
 		},
 	}

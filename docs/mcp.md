@@ -104,8 +104,9 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `list_activities` | Paginated audit history (by issue or global) |
 
 > Capability enforcement: the **daemon** is the source of truth (per token). The MCP
-> server filters `tools/list` and `tools/call` by capability; denied calls return
-> `E_CAPABILITY_DENIED`. Admin/user tokens with `allow: ["*"]` see all 31 tools.
+> server registers **31 tools** and `tools/list` returns **all of them**. Capability
+> enforcement happens on `tools/call` and in the daemon; denied calls return
+> `E_CAPABILITY_DENIED`. Admin/user tokens with `allow: ["*"]` can call everything.
 
 ### Connection resilience
 
@@ -270,10 +271,11 @@ blockers then retry" vs "if `E_INTERNAL`, stop + surface to the user".
 - Capabilities are a JSON **method-prefix allow-list** + a **destructive deny-set**,
   stored per actor in `actors.capabilities`.
 - Default agent capabilities (minted by `beart agent add`): allow
-  `issue.*, dependency.*, comment.*, label.*, search.*, iteration.*, project.get,
-  project.list, audit.list_activities`; deny `project.delete, project.restore,
-  issue.delete, issue.restore, issue.reparent, agent.*, daemon.*, audit.verify,
-  chain.*`.
+  `issue.*, dependency.*, comment.*, label.*, search.*, iteration.*, project.*,
+  audit.list_activities`; deny `project.restore, issue.restore, issue.reparent,
+  agent.*, daemon.*, audit.verify`.
+- Existing agents: `beart agent upgrade-caps --all` applies the current defaults
+  (user token required); restart MCP in the host afterward.
 - The `user` actor has `["*"]` (unrestricted).
 - Enforcement is in the daemon (source of truth); the MCP server is a pass-through that
   maps denials to `E_CAPABILITY_DENIED`.

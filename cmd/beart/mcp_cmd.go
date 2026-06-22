@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -8,16 +9,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/toman92/beart/internal/client"
+	"github.com/toman92/beart/internal/mcp"
 )
 
 func handleMcp(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart mcp config [--token <bt_...>] [--format cursor|kilo]")
+		fmt.Fprintln(os.Stderr, "usage: beart mcp config|tools [--token <bt_...>]")
 		os.Exit(2)
 	}
 	switch args[0] {
 	case "config":
 		handleMcpConfig(args[1:], jsonOut)
+	case "tools":
+		handleMcpTools(args[1:], jsonOut)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown mcp subcommand: %s\n", args[0])
 		os.Exit(2)
@@ -66,6 +73,72 @@ func handleMcpConfig(args []string, jsonOut bool) {
 		fmt.Println("Add the \"beart\" entry to your MCP host config (merge into mcpServers).")
 	}
 	fmt.Println("Then restart or reconnect the MCP server in your host — do not wrap beart-mcp in a shell script.")
+}
+
+func handleMcpTools(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("mcp tools", flag.ContinueOnError)
+	token := fs.String("token", "", "agent token (bt_...); required unless BEART_AGENT_TOKEN is set")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *token == "" {
+		*token = os.Getenv("BEART_AGENT_TOKEN")
+	}
+	if *token == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart mcp tools --token <bt_...>")
+		os.Exit(2)
+	}
+
+	socketPath := defaultSocketPath()
+	if cfg, err := loadConfig(); err == nil && cfg.Daemon.SocketPath != "" {
+		socketPath = cfg.Daemon.SocketPath
+	}
+
+	cl, err := client.NewClient(socketPath, *token)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer cl.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := cl.Call(ctx, "session.ping", nil, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "error: token auth failed: %v\n", err)
+		os.Exit(1)
+	}
+
+	actor := cl.Actor()
+	access := mcp.ToolAccessForActor(actor.Capabilities)
+	callable := 0
+	for _, a := range access {
+		if a.Callable {
+			callable++
+		}
+	}
+
+	if jsonOut {
+		printJSON(map[string]any{
+			"registered": len(access),
+			"callable":   callable,
+			"actor":      actor.Name,
+			"tools":      access,
+		})
+		return
+	}
+
+	fmt.Printf("MCP tools for agent %q: %d registered, %d callable with current capabilities\n",
+		actor.Name, len(access), callable)
+	for _, a := range access {
+		mark := "ok"
+		if !a.Callable {
+			mark = "denied"
+		}
+		fmt.Printf("  %-22s %s\n", a.Name, mark)
+	}
+	fmt.Println()
+	fmt.Println("tools/list always returns all registered tools; tools/call enforces capabilities.")
+	fmt.Println("After upgrading beart-mcp, rename the MCP server in mcp.json to force hosts to refresh tools/list.")
 }
 
 func buildMCPConfig(format, command, token, socketPath string) map[string]any {

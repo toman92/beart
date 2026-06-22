@@ -41,19 +41,20 @@ Per-actor JSON in `actors.capabilities`: a **method-prefix allow-list** + a
 ```json
 {
   "allow": ["issue.*", "dependency.*", "comment.*", "label.*", "search.*",
-            "iteration.*", "project.get", "project.list", "audit.list_activities"],
-  "deny":  ["project.delete", "project.restore", "issue.delete", "issue.restore",
-            "issue.reparent", "agent.*", "daemon.*", "audit.verify", "chain.*"]
+            "iteration.*", "project.*", "audit.list_activities"],
+  "deny":  ["project.restore", "issue.restore", "issue.reparent",
+            "agent.*", "daemon.*", "audit.verify"]
 }
 ```
 
-- **Default agent** (minted by `beart agent add`): the above — can create/update/link/
-  comment/search, **cannot** delete/restore projects/issues, reparent, manage agents,
-  or touch the chain.
+- **Default agent** (minted by `beart agent add`): full MCP tool surface — create/update/
+  delete issues and projects, comments, labels, iterations, dependencies, and search.
+  **Cannot** restore soft-deleted rows, reparent issues, manage agents/daemon, or verify
+  the audit chain.
 - **User** actor: `["*"]` (unrestricted).
 - **Enforcement location**: the **daemon** is the source of truth (per token). The MCP
-  server exposes all tools and maps a denied call to `E_CAPABILITY_DENIED`. Roadmap:
-  capability-aware tool listing (hide disallowed tools) for nicer agent UX.
+  server lists all tools in `tools/list`; `tools/call` and the daemon return
+  `E_CAPABILITY_DENIED` when the token lacks permission.
 - Caps are matched by method **prefix**; `deny` wins over `allow`.
 
 ## 4. Limits & DoS guards (D-13)

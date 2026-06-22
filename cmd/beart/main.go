@@ -107,6 +107,7 @@ Management:
   status                        Daemon health/status
   doctor [--token <bt_...>]     Verify install + daemon + MCP readiness
   mcp config [--token <bt_...>] [--format cursor|kilo]  Print MCP host config JSON
+  mcp tools [--token <bt_...>]                         List MCP tools for an agent token
   backup                        Manual online backup trigger
   restore <snapshot>            Restore from snapshot (warn, copy, restart)
   migrate                       Run pending migrations
@@ -115,6 +116,7 @@ Agent management:
   agent add <name> [--caps json]    Mint agent token (printed once)
   agent list                         List actors (redacted tokens)
   agent revoke <id>                  Disable an agent
+  agent upgrade-caps [--all|<id>]  Reset agent(s) to current default capabilities
 
 Audit:
   audit verify                       Verify HMAC chain (exit 0/1/2)
@@ -463,7 +465,7 @@ func handleRestore(args []string, jsonOut bool) {
 
 func handleAgent(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart agent add|list|revoke")
+		fmt.Fprintln(os.Stderr, "usage: beart agent add|list|revoke|upgrade-caps")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -473,6 +475,8 @@ func handleAgent(args []string, jsonOut bool) {
 		handleAgentList(args[1:], jsonOut)
 	case "revoke":
 		handleAgentRevoke(args[1:], jsonOut)
+	case "upgrade-caps":
+		handleAgentUpgradeCaps(args[1:], jsonOut)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown agent subcommand: %s\n", args[0])
 		os.Exit(2)
@@ -585,6 +589,75 @@ func handleAgentRevoke(args []string, jsonOut bool) {
 		return
 	}
 	fmt.Printf("Agent %s revoked.\n", id)
+}
+
+func handleAgentUpgradeCaps(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("agent upgrade-caps", flag.ContinueOnError)
+	all := fs.Bool("all", false, "upgrade all enabled agents")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	targetID := fs.Arg(0)
+	if !*all && targetID == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart agent upgrade-caps --all")
+		fmt.Fprintln(os.Stderr, "       beart agent upgrade-caps <agent-id>")
+		os.Exit(2)
+	}
+	if *all && targetID != "" {
+		fmt.Fprintln(os.Stderr, "error: use either --all or a single agent id, not both")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var list proto.PageResponse[proto.AgentResult]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodAgentList, proto.AgentListParams{}, &list); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	caps := proto.DefaultAgentCapabilities()
+	var upgraded []string
+	for _, agent := range list.Items {
+		if agent.Kind != proto.ActorKindAgent || !agent.Enabled {
+			continue
+		}
+		if !*all && agent.ID != targetID {
+			continue
+		}
+		var result proto.AgentResult
+		if err := c.Call(ctx, proto.MethodAgentUpdate, proto.AgentUpdateParams{
+			ID:           agent.ID,
+			Capabilities: &caps,
+		}, &result); err != nil {
+			fmt.Fprintf(os.Stderr, "error upgrading %s (%s): %v\n", agent.Name, agent.ID, err)
+			os.Exit(1)
+		}
+		upgraded = append(upgraded, fmt.Sprintf("%s (%s)", agent.Name, agent.ID))
+	}
+
+	if len(upgraded) == 0 {
+		fmt.Fprintln(os.Stderr, "error: no matching agents found")
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(map[string]any{"upgraded": upgraded, "capabilities": caps})
+		return
+	}
+	fmt.Println("Upgraded agent capabilities to current defaults:")
+	for _, line := range upgraded {
+		fmt.Printf("  %s\n", line)
+	}
+	fmt.Println("Restart MCP in your host to refresh tools/list.")
 }
 
 func handleAudit(args []string, jsonOut bool) {
