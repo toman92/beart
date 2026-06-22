@@ -132,6 +132,9 @@ beart/
 
 ## 4. Platform scope
 
+> Long-term tiers, federation, and revised non-goals: **D-31**,
+> `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`.
+
 **Linux-only v1**, with a thin platform interface so macOS/Windows are a realistic
 roadmap rather than a rewrite:
 

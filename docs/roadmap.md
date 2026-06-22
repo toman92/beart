@@ -45,12 +45,23 @@
 
 ### Distribution & ops
 - **Distro packaging** — Arch AUR, Fedora COPR, Debian/PPA.
-- **Offsite backup sync** — restic/rclone to cloud/S3.
+- **Offsite backup sync** — restic/rclone to cloud/S3 (Phase 1 only; see
+  `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`).
 - **Prometheus metrics** endpoint (beyond journald + `daemon.status`).
 - **Generated protocol bindings** — from a schema (e.g. JSON Schema / protobuf) to Go +
   Rust, replacing the hand-maintained `tui/proto` mirror.
 - **Physical purge of tombstones** — admin op to hard-delete soft-deleted rows
   post-backup, with careful chain re-linking + re-verify (see `audit-and-deletion.md §8`).
+
+### Long-term federation (Tier 3+, optional)
+- **Agent relay** — remote MCP hosts reach local `beartd` (tunnel/Tailscale).
+- **One-way read replica** — read-only mirror for cloud agents; local stays sole writer.
+- **Reference federation server (`beart-server`)** — self-hosted team mode; same JSON-RPC
+  over TLS.
+- **Official optional hosted** — deferred until self-host is mature (not required).
+
+See `docs/superpowers/specs/2026-06-22-long-term-product-vision.md` for tiers, BRT-36
+evolution, and revised non-goals.
 
 ## 2. Open risks to watch
 
@@ -67,11 +78,32 @@
 | Notification backpressure under bursty agent writes | Slow subscribers drop events + must re-fetch | Documented drop-oldest + `subscription.lag` (D-11); nightly load test exercises this |
 | Soft-delete growth | Soft-deleted rows accumulate, slowing filtered queries | `idx_issues_deleted` + filter `deleted_at IS NULL`; physical purge roadmap for long-running installs |
 
-## 3. Non-goals (explicitly not in v1 or near-roadmap)
+## 3. Non-goals & product boundaries
 
-- Multi-user / team collaboration (single-user local tool).
-- Cloud sync / hosted backend (local-first by design).
-- Real-time collaborative editing.
-- Mobile clients.
-- Rich-text (ProseMirror-style) editor (markdown only in v1).
-- OAuth / SSO (single local user).
+> Revised 2026-06-22 per **D-31** and
+> `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`. Local-first remains
+> the default deployment; optional federation is roadmap, not mandatory.
+
+### Permanent non-goals
+
+- **Mandatory cloud dependency** — core features work offline with no account.
+- **Flatpak for the integrated daemon** — UDS + user session paths conflict with sandbox
+  (CLI-only Flatpak is low value).
+- **Real-time collaborative editing** (multi-cursor / OT).
+- **Mobile clients**.
+- **Rich-text (ProseMirror-style) editor** (markdown only in v1).
+- **Filesystem-level live sync** of the data directory while two daemons may write (SQLite
+  corruption risk).
+
+### Not in local `beartd` (use optional server mode instead)
+
+- **Multi-human team collaboration** — solo-optimized local daemon; teams via future
+  self-hosted `beart-server`.
+- **Bidirectional live sync** — Tier 3+ federation only; not BRT-36 backup sync.
+- **OAuth / SSO** — single local human in personal mode; team auth on server track.
+
+### Optional long-term (not required)
+
+- Self-hosted or third-party **hosted backend**.
+- **Agent relay** and **read replica** for cloud agent workflows.
+- **Official optional SaaS** — only after self-host reference server is mature.
