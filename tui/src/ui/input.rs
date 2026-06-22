@@ -246,7 +246,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             app.set_status("Refreshed".into());
         }
         KeyCode::Char('n') => {
-            app.set_status("To create an issue, use the CLI: beart issue create".into());
+            app.open_create_issue_modal();
         }
         KeyCode::Char('s') => {
             app.cycle_selected_issue_state(false);
@@ -291,17 +291,52 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
 fn handle_modal_key(app: &mut App, key: KeyEvent) -> InputResult {
     use crate::app::Modal;
 
+    if matches!(app.modal, Modal::CreateIssue(_)) {
+        return handle_create_issue_modal_key(app, key);
+    }
+
     match key.code {
         KeyCode::Esc => app.cancel_modal(),
         KeyCode::Enter => match &app.modal {
             Modal::TextInput(_) => app.submit_modal(),
             Modal::Confirm(_) => {}
+            Modal::CreateIssue(_) => {}
             Modal::None => {}
         },
         KeyCode::Char('y') if matches!(app.modal, Modal::Confirm(_)) => app.confirm_modal(),
         KeyCode::Char('n') if matches!(app.modal, Modal::Confirm(_)) => app.cancel_modal(),
         KeyCode::Char(c) if matches!(app.modal, Modal::TextInput(_)) => app.modal_insert_char(c),
         KeyCode::Backspace if matches!(app.modal, Modal::TextInput(_)) => app.modal_delete_char(),
+        _ => {}
+    }
+    InputResult::Handled
+}
+
+fn handle_create_issue_modal_key(app: &mut App, key: KeyEvent) -> InputResult {
+    use crate::app::{CreateIssueField, Modal};
+    use crossterm::event::KeyModifiers;
+
+    match key.code {
+        KeyCode::Esc => app.cancel_modal(),
+        KeyCode::Enter => app.submit_create_issue(),
+        KeyCode::Tab => {
+            let reverse = key.modifiers.contains(KeyModifiers::SHIFT);
+            app.create_modal_next_field(reverse);
+        }
+        KeyCode::Backspace => app.create_modal_delete_char(),
+        KeyCode::Up | KeyCode::Char('k') => {
+            if matches!(app.modal, Modal::CreateIssue(ref m) if m.focused == CreateIssueField::Project)
+            {
+                app.create_modal_cycle_project(-1);
+            }
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            if matches!(app.modal, Modal::CreateIssue(ref m) if m.focused == CreateIssueField::Project)
+            {
+                app.create_modal_cycle_project(1);
+            }
+        }
+        KeyCode::Char(c) => app.create_modal_insert_char(c),
         _ => {}
     }
     InputResult::Handled

@@ -213,9 +213,17 @@ Replaces absolute wording in `roadmap.md` §3.
 | Multi-user teams | Via future `beart-server`, not local daemon bloat |
 | Distro packaging | Near-term (BRT-35), not “never” |
 
+### Desktop GUI (GTK4)
+
+**BRT-32** — optional native desktop UI that **complements** the TUI (SSH/agents stay on
+TUI/MCP). Implementation deferred until after TUI dogfooding. Phased epic: shared client
+extract → read-only → board DnD → create/edit. See
+`docs/superpowers/specs/2026-06-22-brt-32-gtk4-gui-design.md`.
+
 ## Related documents
 
 - `docs/roadmap.md` — open risks + revised non-goals
+- `docs/superpowers/specs/2026-06-22-brt-32-gtk4-gui-design.md` — GTK4 GUI phased design
 - `docs/decisions.md` — **D-31** (this vision, locked)
 - `docs/architecture.md` — process topology + platform table
 - `docs/ops.md` — backup, metrics, distribution

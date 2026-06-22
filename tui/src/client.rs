@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -152,6 +152,21 @@ fn handshake(
     Ok((result.actor, result.protocol_version, result.server))
 }
 
+fn log_rpc(method: &str, started: Instant, result: &Result<proto::Response>) {
+    let ms = started.elapsed().as_millis();
+    match result {
+        Ok(resp) if resp.error.is_some() => {
+            let err = resp.error.as_ref().unwrap();
+            crate::log::warn(format!(
+                "rpc {method} business_error code={} duration={ms}ms msg={}",
+                err.code, err.message
+            ));
+        }
+        Ok(_) => crate::log::info(format!("rpc {method} ok duration={ms}ms")),
+        Err(e) => crate::log::error(format!("rpc {method} failed duration={ms}ms err={e}")),
+    }
+}
+
 pub fn call_method(
     write_stream: &Arc<Mutex<UnixStream>>,
     pending: &Arc<Mutex<HashMap<String, Sender<ResponseEnvelope>>>>,
@@ -184,7 +199,8 @@ pub fn call_method(
         proto::write_frame(&mut *stream, &req_raw).context("write request frame")?;
     }
 
-    match rx.recv_timeout(REQUEST_TIMEOUT) {
+    let started = Instant::now();
+    let result = match rx.recv_timeout(REQUEST_TIMEOUT) {
         Ok(envelope) => {
             let mut p = pending.lock().unwrap();
             p.remove(&id_str);
@@ -206,7 +222,9 @@ pub fn call_method(
                 data: None,
             })
         }
-    }
+    };
+    log_rpc(method, started, &result);
+    result
 }
 
 fn read_loop(

@@ -590,3 +590,15 @@ func TestIssueRefArg(t *testing.T) {
 		}
 	})
 }
+
+func TestRefShort(t *testing.T) {
+	if got := refShort("BRT-32"); got != "BRT-32" {
+		t.Fatalf("short key: got %q", got)
+	}
+	if got := refShort("019ee80b-e431-7f10-b205-a2e10ddef829"); got != "019ee80b" {
+		t.Fatalf("uuid prefix: got %q", got)
+	}
+	if got := refShort(""); got != "(none)" {
+		t.Fatalf("empty: got %q", got)
+	}
+}
