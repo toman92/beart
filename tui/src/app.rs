@@ -167,6 +167,7 @@ pub struct App {
     pub detail_activities: Vec<proto::Activity>,
     pub detail_comments: Vec<proto::IssueComment>,
     pub pagination: Option<String>,
+    pub issues_loading: bool,
     pub quick_filters: QuickFilter,
     pub command_palette: CommandPalette,
     pub help_open: bool,
@@ -353,6 +354,7 @@ impl App {
             detail_activities: Vec::new(),
             detail_comments: Vec::new(),
             pagination: None,
+            issues_loading: false,
             quick_filters: QuickFilter::default(),
             command_palette: cmd_palette,
             help_open: false,
@@ -395,12 +397,32 @@ impl App {
     }
 
     pub fn fetch_all_issues(&mut self) -> Result<()> {
-        self.loading = true;
+        self.fetch_issues(true).map(|_| ())
+    }
+
+    fn fetch_issues(&mut self, reset: bool) -> Result<usize> {
+        if !reset && self.pagination.is_none() {
+            return Ok(0);
+        }
+        if self.issues_loading {
+            return Ok(0);
+        }
+        self.issues_loading = true;
+        if reset {
+            self.loading = true;
+        }
+
+        let cursor = if reset {
+            None
+        } else {
+            self.pagination.clone()
+        };
         let filter = build_filter_from_quick(&self.quick_filters);
+        const ISSUE_PAGE_SIZE: i32 = 50;
         let params = proto::IssueListParams {
             page: proto::PageRequest {
-                limit: 100,
-                cursor: None,
+                limit: ISSUE_PAGE_SIZE,
+                cursor,
                 sort: Some(self.issue_sort.clone()),
                 order: Some(if self.issue_sort_desc {
                     "desc".into()
@@ -411,24 +433,98 @@ impl App {
             },
         };
         let params_value = serde_json::to_value(params)?;
-        let result: proto::PageResponse<proto::Issue> = self
+        let result: proto::PageResponse<proto::Issue> = match self
             .client
-            .call_typed(proto::METHOD_ISSUE_LIST, Some(params_value))?;
-        self.issues = result.items;
+            .call_typed(proto::METHOD_ISSUE_LIST, Some(params_value))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.issues_loading = false;
+                if reset {
+                    self.loading = false;
+                }
+                return Err(e);
+            }
+        };
+
+        let fetched = result.items.len();
+        if reset {
+            self.issues = result.items;
+            self.issue_list_state =
+                ListState::default().with_selected(Some(self.selected_issue_idx));
+        } else {
+            self.issues.extend(result.items);
+        }
         self.pagination = if result.next_cursor.is_empty() {
             None
         } else {
             Some(result.next_cursor)
         };
+
         if self.selected_issue_idx >= self.issues.len() {
             self.selected_issue_idx = self.issues.len().saturating_sub(1);
         }
-        self.loading = false;
-        if self.detail_issue.is_none() && !self.issues.is_empty() {
-            let idx = self.selected_issue_idx;
-            self.select_issue(idx);
+        if reset {
+            self.loading = false;
+            if self.detail_issue.is_none() && !self.issues.is_empty() {
+                let idx = self.selected_issue_idx;
+                self.select_issue(idx);
+            }
         }
-        Ok(())
+
+        self.issues_loading = false;
+        Ok(fetched)
+    }
+
+    pub fn has_more_issues(&self) -> bool {
+        self.pagination.is_some()
+    }
+
+    pub fn shows_paginated_issue_list(&self) -> bool {
+        !matches!(self.view, View::Activity | View::Board)
+    }
+
+    pub fn load_more_issues(&mut self) -> bool {
+        let prev_len = self.issues.len();
+        match self.fetch_issues(false) {
+            Ok(0) => false,
+            Ok(n) => {
+                if self.issues.len() > prev_len {
+                    self.selected_issue_idx = prev_len;
+                    self.issue_list_state = ListState::default()
+                        .with_offset(prev_len)
+                        .with_selected(Some(prev_len));
+                    self.select_issue(prev_len);
+                }
+                let more = if self.has_more_issues() {
+                    " (more available — ] or j at end)"
+                } else {
+                    ""
+                };
+                self.set_status(format!(
+                    "Loaded {n} more — {} issues total{more}",
+                    self.issues.len()
+                ));
+                true
+            }
+            Err(e) => {
+                self.handle_client_error("load issues", e);
+                false
+            }
+        }
+    }
+
+    pub fn issue_scroll_down(&mut self) {
+        let at_bottom = self.selected_issue_idx + 1 >= self.issues.len();
+        if at_bottom && self.has_more_issues() {
+            self.load_more_issues();
+            return;
+        }
+        let next = self
+            .selected_issue_idx
+            .saturating_add(1)
+            .min(self.issues.len().saturating_sub(1));
+        self.select_issue(next);
     }
 
     pub fn fetch_issue_detail(&mut self, issue_id: &str) -> Result<()> {
