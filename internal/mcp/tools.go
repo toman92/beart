@@ -124,6 +124,17 @@ func intArg(args map[string]any, key string) int {
 	return int(v)
 }
 
+// refShort returns a display prefix safe for short issue keys (e.g. BRT-32) and UUIDs.
+func refShort(id string) string {
+	if id == "" {
+		return "(none)"
+	}
+	if len(id) <= 8 {
+		return id
+	}
+	return id[:8]
+}
+
 func toolResultFromAny(label string, v any) *ToolResult {
 	text := label
 	if b, err := json.MarshalIndent(v, "", "  "); err == nil {
@@ -429,7 +440,7 @@ func updateIssueStateTool() *RegisteredTool {
 			if tr := callDaemon(ctx, s, proto.MethodIssueUpdateState, params, result); tr != nil {
 				return tr
 			}
-			return toolResultFromAny(fmt.Sprintf("Issue %s → %s", result.ID[:8], result.State), result)
+			return toolResultFromAny(fmt.Sprintf("Issue %s → %s", refShort(result.ID), result.State), result)
 		},
 	}
 }
@@ -646,7 +657,7 @@ func addDependencyTool() *RegisteredTool {
 			if tr := callDaemon(ctx, s, proto.MethodDependencyAdd, params, &result); tr != nil {
 				return tr
 			}
-			label := fmt.Sprintf("Dependency added: %s blocks %s", params.BlockingIssueID[:8], params.BlockedIssueID[:8])
+			label := fmt.Sprintf("Dependency added: %s blocks %s", refShort(params.BlockingIssueID), refShort(params.BlockedIssueID))
 			return toolResultFromAny(label, result)
 		},
 	}
@@ -677,7 +688,7 @@ func removeDependencyTool() *RegisteredTool {
 			if tr := callDaemon(ctx, s, proto.MethodDependencyRemove, params, &result); tr != nil {
 				return tr
 			}
-			label := fmt.Sprintf("Dependency removed: %s no longer blocks %s", params.BlockingIssueID[:8], params.BlockedIssueID[:8])
+			label := fmt.Sprintf("Dependency removed: %s no longer blocks %s", refShort(params.BlockingIssueID), refShort(params.BlockedIssueID))
 			return toolResultFromAny(label, result)
 		},
 	}
@@ -739,7 +750,7 @@ func addCommentTool() *RegisteredTool {
 			if tr := callDaemon(ctx, s, proto.MethodCommentAdd, params, result); tr != nil {
 				return tr
 			}
-			return toolResultFromAny(fmt.Sprintf("Comment added to issue %s", result.IssueID[:8]), result)
+			return toolResultFromAny(fmt.Sprintf("Comment added to issue %s", refShort(result.IssueID)), result)
 		},
 	}
 }
@@ -771,7 +782,7 @@ func updateCommentTool() *RegisteredTool {
 			if tr := callDaemon(ctx, s, proto.MethodCommentUpdate, params, result); tr != nil {
 				return tr
 			}
-			return toolResultFromAny(fmt.Sprintf("Comment %s updated", result.ID[:8]), result)
+			return toolResultFromAny(fmt.Sprintf("Comment %s updated", refShort(result.ID)), result)
 		},
 	}
 }
@@ -861,7 +872,7 @@ func manageLabelsTool() *RegisteredTool {
 
 			added := len(addLabels)
 			removed := len(removeLabels)
-			label := fmt.Sprintf("Labels updated on %s: %d added, %d removed", issueID[:8], added, removed)
+			label := fmt.Sprintf("Labels updated on %s: %d added, %d removed", refShort(issueID), added, removed)
 			return toolResultFromAny(label, map[string]any{
 				"issue_id":      issueID,
 				"add_labels":    addLabels,

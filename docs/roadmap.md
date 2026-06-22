@@ -32,9 +32,10 @@
   volume (only if a project exceeds ~hundreds of thousands of issues).
 
 ### UI
-- **Rust + GTK4 GUI** — GNOME-50-native boards/timelines, reusing the shared
-  `tui/client` UDS crate so both UIs hit the daemon identically. Board/timeline views,
-  drag-and-drop state transitions, rich markdown editor.
+- **Rust + GTK4 GUI** (`BRT-32`) — GNOME-native boards/timelines, **complements** TUI (not
+  replacement). Deferred until after TUI dogfooding. Shared UDS client; board/timeline views,
+  drag-and-drop state transitions, markdown editor. See
+  `docs/superpowers/specs/2026-06-22-brt-32-gtk4-gui-design.md`.
 - **Desktop notifications** (issue assigned to you, blocker resolved, agent updated an
   issue you're watching).
 

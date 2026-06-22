@@ -809,7 +809,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("x", "Delete issue (confirm)"),
         item("o u/c/p/d/k", "Sort by updated/created/priority/due/key"),
         item("O", "Toggle sort asc/desc"),
-        item("n", "Create issue (opens CLI hint)"),
+        item("n", "Create issue (modal: Tab fields, Enter submit)"),
         Line::from(""),
         section("Board view (g b)"),
         item("h/l  ←/→", "Focus previous / next column"),
@@ -828,9 +828,9 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
 }
 
 fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
-    use crate::app::{ConfirmModal, Modal, TextInputModal};
+    use crate::app::{ConfirmModal, CreateIssueField, CreateIssueModal, Modal, TextInputModal};
 
-    let (title, body_lines): (String, Vec<Line>) = match &app.modal {
+    let (title, body_lines, popup_height): (String, Vec<Line>, u16) = match &app.modal {
         Modal::TextInput(TextInputModal {
             title,
             input,
@@ -841,16 +841,105 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
                 Span::styled("> ", Style::default().fg(Color::Cyan)),
                 Span::raw(input.clone()),
             ]);
-            (title.clone(), vec![line])
+            (title.clone(), vec![line], 7)
         }
         Modal::Confirm(ConfirmModal { title, message }) => {
-            (title.clone(), vec![Line::from(message.clone())])
+            (title.clone(), vec![Line::from(message.clone())], 7)
+        }
+        Modal::CreateIssue(CreateIssueModal {
+            project_idx,
+            title,
+            title_cursor,
+            description,
+            description_cursor,
+            focused,
+            parent_id,
+        }) => {
+            let project_label = app
+                .projects
+                .get(*project_idx)
+                .map(|p| format!("{} ({})", p.identifier, p.name))
+                .unwrap_or_else(|| "(no project)".into());
+            let parent_hint = parent_id
+                .as_ref()
+                .and_then(|pid| {
+                    app.detail_issue
+                        .as_ref()
+                        .filter(|d| d.issue.id == *pid)
+                        .map(|d| format!("Parent: {}", d.issue.issue_key))
+                })
+                .unwrap_or_default();
+
+            let field_style = |active: bool| {
+                if active {
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::DarkGray)
+                }
+            };
+
+            let project_line = Line::from(vec![
+                Span::styled(
+                    if *focused == CreateIssueField::Project {
+                        "▸ Project: "
+                    } else {
+                        "  Project: "
+                    },
+                    field_style(*focused == CreateIssueField::Project),
+                ),
+                Span::raw(project_label),
+                Span::styled("  (j/k cycle)", Style::default().fg(Color::DarkGray)),
+            ]);
+
+            let title_prefix = if *focused == CreateIssueField::Title {
+                "▸ Title: "
+            } else {
+                "  Title: "
+            };
+            let title_line = Line::from(vec![
+                Span::styled(title_prefix, field_style(*focused == CreateIssueField::Title)),
+                Span::raw(title[..*title_cursor].to_string()),
+                Span::styled(
+                    title.get(*title_cursor..).unwrap_or("").to_string(),
+                    Style::default().add_modifier(Modifier::REVERSED),
+                ),
+            ]);
+
+            let desc_prefix = if *focused == CreateIssueField::Description {
+                "▸ Description: "
+            } else {
+                "  Description: "
+            };
+            let desc_line = Line::from(vec![
+                Span::styled(
+                    desc_prefix,
+                    field_style(*focused == CreateIssueField::Description),
+                ),
+                Span::raw(description[..*description_cursor].to_string()),
+                Span::styled(
+                    description.get(*description_cursor..).unwrap_or("").to_string(),
+                    Style::default().add_modifier(Modifier::REVERSED),
+                ),
+            ]);
+
+            let mut lines = vec![project_line, title_line, desc_line];
+            if !parent_hint.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    parent_hint,
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
+            lines.push(Line::from(Span::styled(
+                "Tab next field · Enter submit · Esc cancel",
+                Style::default().fg(Color::DarkGray),
+            )));
+            (" Create issue ".into(), lines, 11)
         }
         Modal::None => return,
     };
 
-    let popup_width = title.len().max(40).min(area.width.saturating_sub(4) as usize) as u16;
-    let popup_height = 7u16.min(area.height.saturating_sub(2));
+    let popup_width = title.len().max(50).min(area.width.saturating_sub(4) as usize) as u16;
+    let popup_height = popup_height.min(area.height.saturating_sub(2));
     let popup_x = (area.width.saturating_sub(popup_width)) / 2;
     let popup_y = area.height / 2;
 

@@ -1,5 +1,6 @@
 mod app;
 mod client;
+mod log;
 mod proto;
 mod ui;
 
@@ -15,6 +16,9 @@ use std::io::stdout;
 use std::time::{Duration, Instant};
 
 fn main() -> Result<()> {
+    log::init();
+    log::info("starting beart-tui");
+
     let token = std::env::var("BEART_TOKEN").unwrap_or_else(|_| {
         let config_path = dirs_config_toml();
         if let Ok(content) = std::fs::read_to_string(&config_path) {
@@ -39,10 +43,16 @@ fn main() -> Result<()> {
         format!("{}/local-tracker/core.sock", runtime_dir)
     });
 
+    log::info(format!("connecting to {socket_path}"));
     let beart_client = client::connect(&socket_path, &token)
         .with_context(|| format!("connect to daemon at {}", socket_path))?;
+    log::info(format!(
+        "connected actor={} protocol={}",
+        beart_client.actor.id, beart_client.protocol_version
+    ));
 
     let _subscription = beart_client.subscribe(None)?;
+    log::info("subscribed to daemon notifications");
 
     enable_raw_mode().context("enable raw mode")?;
     stdout().execute(EnterAlternateScreen).context("enter alternate screen")?;

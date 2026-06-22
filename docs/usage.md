@@ -810,6 +810,52 @@ tail -f /tmp/beart-mcp.log
 
 MCP stdout is reserved for the JSON-RPC protocol — never redirect stdout. Log to stderr or `BEART_MCP_LOG` only.
 
+### TUI logs
+
+When `BEART_TUI_LOG` is set, `beart-tui` appends structured lines to the log file (mode
+`0600`). Startup also prints the log path to stderr once.
+
+| Event | Example |
+|-------|---------|
+| Startup | `starting beart-tui`, `connecting to …`, `connected actor=…` |
+| RPC | `rpc issue.list ok duration=12ms` or `rpc issue.create business_error …` |
+| Notifications | `notification issue.updated` |
+| Create issue | `open create issue modal`, `created BRT-49` |
+| Reconnect | `reconnecting to daemon`, `reconnected to daemon` |
+| Errors | `create issue failed: …`, `load issues failed: …` |
+
+```bash
+mkdir -p ~/.local/share/local-tracker/logs
+export BEART_TUI_LOG=~/.local/share/local-tracker/logs/beart-tui.log
+export BEART_MCP_LOG=~/.local/share/local-tracker/logs/beart-mcp.log
+beart-tui
+```
+
+### Dogfood diagnostics checklist
+
+Before a fresh install or heavy dogfooding session, enable verbose logging:
+
+```toml
+# ~/.config/local-tracker/config.toml
+[logging]
+level = "debug"
+```
+
+```bash
+mkdir -p ~/.local/share/local-tracker/logs
+export BEART_TUI_LOG=~/.local/share/local-tracker/logs/beart-tui.log
+export BEART_MCP_LOG=~/.local/share/local-tracker/logs/beart-mcp.log
+
+# Terminal 1 — daemon
+journalctl --user -u beart-daemon -f
+
+# Terminal 2 — TUI/MCP tails
+tail -f ~/.local/share/local-tracker/logs/beart-tui.log \
+        ~/.local/share/local-tracker/logs/beart-mcp.log
+```
+
+Restart the daemon after changing log level: `systemctl --user restart beart-daemon`.
+
 ### Audit trail vs operational logs
 
 - **Operational logs** (journald, MCP file): daemon health, auth, RPC timing, MCP tool calls. Ephemeral, for debugging.

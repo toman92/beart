@@ -47,11 +47,30 @@ pub struct ConfirmModal {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateIssueField {
+    Project,
+    Title,
+    Description,
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateIssueModal {
+    pub project_idx: usize,
+    pub title: String,
+    pub title_cursor: usize,
+    pub description: String,
+    pub description_cursor: usize,
+    pub focused: CreateIssueField,
+    pub parent_id: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Modal {
     None,
     TextInput(TextInputModal),
     Confirm(ConfirmModal),
+    CreateIssue(CreateIssueModal),
 }
 
 impl Modal {
@@ -948,6 +967,170 @@ impl App {
         });
     }
 
+    fn default_create_project_idx(&self) -> usize {
+        if let Some(ref pid) = self.quick_filters.project_id {
+            if let Some(i) = self.projects.iter().position(|p| p.id == *pid) {
+                return i;
+            }
+        }
+        0
+    }
+
+    pub fn open_create_issue_modal(&mut self) {
+        if self.projects.is_empty() {
+            self.set_status("No projects loaded — press r to refresh".into());
+            return;
+        }
+        let parent_id = self.detail_issue.as_ref().map(|d| d.issue.id.clone());
+        crate::log::info(format!("open create issue modal parent={parent_id:?}"));
+        self.modal = Modal::CreateIssue(CreateIssueModal {
+            project_idx: self.default_create_project_idx(),
+            title: String::new(),
+            title_cursor: 0,
+            description: String::new(),
+            description_cursor: 0,
+            focused: CreateIssueField::Title,
+            parent_id,
+        });
+    }
+
+    pub fn create_modal_next_field(&mut self, reverse: bool) {
+        if let Modal::CreateIssue(ref mut m) = self.modal {
+            m.focused = match (m.focused, reverse) {
+                (CreateIssueField::Project, false) => CreateIssueField::Title,
+                (CreateIssueField::Title, false) => CreateIssueField::Description,
+                (CreateIssueField::Description, false) => CreateIssueField::Project,
+                (CreateIssueField::Project, true) => CreateIssueField::Description,
+                (CreateIssueField::Title, true) => CreateIssueField::Project,
+                (CreateIssueField::Description, true) => CreateIssueField::Title,
+            };
+        }
+    }
+
+    pub fn create_modal_cycle_project(&mut self, delta: i32) {
+        if let Modal::CreateIssue(ref mut m) = self.modal {
+            if self.projects.is_empty() {
+                return;
+            }
+            let len = self.projects.len() as i32;
+            let next = (m.project_idx as i32 + delta).rem_euclid(len);
+            m.project_idx = next as usize;
+        }
+    }
+
+    pub fn create_modal_insert_char(&mut self, c: char) {
+        if let Modal::CreateIssue(ref mut m) = self.modal {
+            match m.focused {
+                CreateIssueField::Title => {
+                    m.title.insert(m.title_cursor, c);
+                    m.title_cursor += 1;
+                }
+                CreateIssueField::Description => {
+                    m.description.insert(m.description_cursor, c);
+                    m.description_cursor += 1;
+                }
+                CreateIssueField::Project => {}
+            }
+        }
+    }
+
+    pub fn create_modal_delete_char(&mut self) {
+        if let Modal::CreateIssue(ref mut m) = self.modal {
+            match m.focused {
+                CreateIssueField::Title if m.title_cursor > 0 => {
+                    m.title_cursor -= 1;
+                    m.title.remove(m.title_cursor);
+                }
+                CreateIssueField::Description if m.description_cursor > 0 => {
+                    m.description_cursor -= 1;
+                    m.description.remove(m.description_cursor);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn submit_create_issue(&mut self) {
+        let Modal::CreateIssue(m) = self.modal.clone() else {
+            return;
+        };
+        if m.title.trim().is_empty() {
+            self.set_status("Title is required".into());
+            return;
+        }
+        let Some(project) = self.projects.get(m.project_idx) else {
+            self.set_status("Select a project".into());
+            return;
+        };
+        let title = m.title.trim().to_string();
+        let description = if m.description.trim().is_empty() {
+            None
+        } else {
+            Some(m.description.trim().to_string())
+        };
+        let idempotency_key = Some(format!(
+            "tui-create-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let params = proto::IssueCreateParams {
+            project_id: project.id.clone(),
+            title: title.clone(),
+            description,
+            state: None,
+            priority: None,
+            parent_id: m.parent_id.clone(),
+            iteration_id: None,
+            assignee_id: None,
+            due_date: None,
+            labels: vec![],
+            idempotency_key,
+        };
+        crate::log::info(format!(
+            "create issue project={} title={title:?} parent={:?}",
+            project.id, m.parent_id
+        ));
+        self.modal = Modal::None;
+        if self.connection_lost && !self.try_reconnect_quiet() {
+            return;
+        }
+        match serde_json::to_value(&params) {
+            Ok(value) => match self.client.call(proto::METHOD_ISSUE_CREATE, Some(value)) {
+                Ok(resp) => {
+                    if let Some(err) = resp.error {
+                        crate::log::error(format!("create issue failed: {:?}", err));
+                        self.set_status(format!("create issue failed: {:?}", err));
+                    } else if let Some(result) = resp.result {
+                        match serde_json::from_value::<proto::Issue>(result) {
+                            Ok(issue) => {
+                                crate::log::info(format!("created {}", issue.issue_key));
+                                self.set_status(format!("Created {}", issue.issue_key));
+                                if let Err(e) = self.fetch_all_issues() {
+                                    self.handle_client_error("refresh issues", e);
+                                    return;
+                                }
+                                if let Some(idx) =
+                                    self.issues.iter().position(|i| i.id == issue.id)
+                                {
+                                    self.select_issue(idx);
+                                }
+                            }
+                            Err(e) => {
+                                crate::log::error(format!("parse create issue result: {e}"));
+                                self.set_status(format!("Created issue but parse failed: {e}"));
+                                let _ = self.fetch_all_issues();
+                            }
+                        }
+                    }
+                }
+                Err(e) => self.handle_client_error("create issue", e),
+            },
+            Err(e) => self.set_status(format!("Serialization error: {e}")),
+        }
+    }
+
     pub fn cancel_modal(&mut self) {
         self.modal = Modal::None;
     }
@@ -975,6 +1158,7 @@ impl App {
                 TextInputKind::Comment => self.submit_comment_modal(m.input),
             },
             Modal::Confirm(_) => {}
+            Modal::CreateIssue(_) => self.submit_create_issue(),
             Modal::None => {}
         }
     }
@@ -1284,10 +1468,12 @@ impl App {
     }
 
     pub fn reconnect(&mut self) -> Result<()> {
+        crate::log::warn("reconnecting to daemon");
         let client = crate::client::connect(&self.socket_path, &self.token)?;
         let _ = client.subscribe(None)?;
         self.client = client;
         self.connection_lost = false;
+        crate::log::info("reconnected to daemon");
         self.set_status("Reconnected to daemon".into());
         self.refresh_data();
         Ok(())
@@ -1681,6 +1867,7 @@ impl App {
     }
 
     fn handle_client_error(&mut self, op: &str, err: anyhow::Error) {
+        crate::log::error(format!("{op} failed: {err}"));
         if is_connection_error(&err) {
             self.connection_lost = true;
             self.set_status(format!(
@@ -1717,6 +1904,7 @@ impl App {
 
     pub fn handle_notification(&mut self, env: &NotificationEnvelope) {
         let method = &env.notification.method;
+        crate::log::info(format!("notification {method}"));
         match method.as_str() {
             "issue.created" | "issue.updated" | "issue.state_changed" | "issue.deleted"
             | "issue.restored" | "dependency.added" | "dependency.removed" | "comment.added"
