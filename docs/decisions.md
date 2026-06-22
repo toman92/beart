@@ -764,3 +764,32 @@ One CI at the repo root building+testing all components and producing the couple
 
 **Consequences.** Cohesive, protocol in one place, matches coupled-semver. See
 `architecture.md`.
+
+---
+
+## D-31 — Long-term product vision  · LOCKED
+
+**Context.** Post-v1 planning (BRT-27–37 batch + long-term scale) required revisiting
+absolute non-goals (no cloud, no live sync, no teams). Agents are moving to cloud
+workflows; users want optional federation without Linear-style bloat or mandatory SaaS.
+
+**Decision.**
+1. **Local-first default** — `beartd` + SQLite on the user's machine remains the canonical
+   deployment; fully offline, no required account, no telemetry by default.
+2. **Architect for hybrid (local + optional remote)** — defer server and live sync until
+   local + ops/integrity batches are mature; protocol must not assume local-only forever.
+3. **BRT-36 evolution** — Phase 1: offsite **backup** sync (restic/rclone, opt-in).
+   Phase 2: one-way read replica. Phase 3: bidirectional federation with server authority.
+   Filesystem live sync of the data dir is **not** a Beart feature (SQLite corruption).
+4. **Cloud/hosting** — no official SaaS until a **reference self-hosted `beart-server`**
+   exists; third parties may host; official optional hosted is 4+ year horizon.
+5. **Teams** — local `beartd` stays solo-optimized (one human, many agents); multi-human
+   teams via optional federation server, not local daemon bloat.
+6. **Scale** — local SQLite targets hundreds of projects and hundreds of thousands of
+   issues per install; cloud multi-tenant is a separate server product.
+7. **Platform** — no Flatpak for integrated daemon; macOS and Windows remain roadmap via
+   D-21 platform interface (explore in dedicated epic).
+8. **Implementation order** for near-term batch: ops (A) → integrity (B) → agent ergonomics (C).
+
+**Consequences.** See `docs/superpowers/specs/2026-06-22-long-term-product-vision.md` and
+revised `roadmap.md` §3.

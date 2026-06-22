@@ -72,7 +72,10 @@ Via MCP host (Cursor / Kilo) or `beart-mcp`:
 
 ## Open backlog (post-gate)
 
-Roadmap: BRT-27–37. TUI epic: BRT-49–54. Start TUI work only after this plan passes.
+- **v2 Roadmap iteration:** BRT-27–37 (ops → integrity → agent ergonomics). See
+  `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`.
+- **Long-term Vision iteration:** BRT-73–78 (federation, platform epics).
+- **TUI epic:** BRT-49–54 (largely complete).
 
 ## Notes
 
