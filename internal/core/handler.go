@@ -521,10 +521,10 @@ func (h *CoreHandler) handleAgentUpdate(ctx context.Context, rc proto.RequestCon
 		capsJSON, _ := json.Marshal(params.Capabilities)
 		updates["capabilities"] = string(capsJSON)
 	}
-	if err := h.store.UpdateActor(readDB(h.db), params.ID, updates); err != nil {
+	if err := h.store.UpdateActor(h.db.Writer, params.ID, updates); err != nil {
 		return nil, toRPC(err)
 	}
-	actor, err := h.store.GetActor(readDB(h.db), params.ID)
+	actor, err := h.store.GetActor(h.db.Writer, params.ID)
 	if err != nil {
 		return nil, proto.ErrNotFound("agent", params.ID)
 	}

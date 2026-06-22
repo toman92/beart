@@ -324,7 +324,7 @@ func TestCapabilityDenied(t *testing.T) {
 
 	deleteReq := proto.Request{
 		JSONRPC: "2.0",
-		Method:  proto.MethodProjectDelete,
+		Method:  proto.MethodProjectRestore,
 		Params:  mustMarshalJSON(map[string]string{"project_id": "proj-1"}),
 		ID:      json.RawMessage(`2`),
 	}

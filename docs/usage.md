@@ -440,7 +440,7 @@ Beart is designed for heavy AI agent use. Agents connect via the MCP (Model Cont
 ### Creating agent tokens
 
 ```bash
-# Create an agent with default capabilities (can create/update/search, can't delete)
+# Create an agent with default capabilities (full MCP tool surface)
 beart agent add my-devbot
 # Output:
 # Agent created: my-devbot (ID: 01916d52-...)
@@ -550,18 +550,30 @@ Each agent has an allow-list (method prefixes) and a deny-list (overrides allow)
 
 | Allowed | Denied |
 |---------|--------|
-| `issue.*` (create, update, state, get, list, search) | `project.delete`, `project.restore` |
-| `dependency.*` (add, remove, list) | `issue.delete`, `issue.restore`, `issue.reparent` |
-| `comment.*` (add, update, list) | `agent.*` (can't manage other agents) |
+| `issue.*` (create, update, state, get, list, delete, search) | `issue.restore`, `issue.reparent` |
+| `dependency.*` (add, remove, list) | `project.restore` |
+| `comment.*` (add, update, list, delete) | `agent.*` (can't manage other agents) |
 | `label.*`, `iteration.*` | `daemon.*` (can't access daemon internals) |
-| `project.get`, `project.list` | `audit.verify` |
+| `project.*` (create, get, list, update, delete) | `audit.verify` |
 | `audit.list_activities` | |
 
-The user actor has `["*"]` (unrestricted). You can customize capabilities per agent when creating them.
+The user actor has `["*"]` (unrestricted). Customize per agent with `--caps` on `beart agent add`, or reset existing agents to the latest defaults:
+
+```bash
+beart agent upgrade-caps --all   # requires user token; then restart MCP in host
+```
 
 ### What agents can do
 
-The MCP server registers **31 tools**. Each agent sees only the tools its token is allowed to call (capability-filtered `tools/list`). A default agent typically sees ~25 tools — destructive ops like `delete_issue` and `delete_project` are hidden unless explicitly granted.
+The MCP server registers **31 tools**. `tools/list` returns all of them; `tools/call` and the daemon enforce capabilities. Verify any agent token:
+
+```bash
+beart mcp tools --token bt_xxxxxxxxxx
+```
+
+Default agents can call all 31 tools. Custom `--caps` on `beart agent add` may deny specific methods; those tools still appear in `tools/list` but return `E_CAPABILITY_DENIED` on call.
+
+**Hosts cache `tools/list`** (Cursor, Claude Code, etc.). After upgrading `beart-mcp`, rename the server entry in `mcp.json` (e.g. `beart` → `beart-local`) to force a fresh tool fetch.
 
 | Category | Tools |
 |----------|-------|

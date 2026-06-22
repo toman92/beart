@@ -521,35 +521,24 @@ func TestInitializeResult(t *testing.T) {
 }
 
 func TestToolCapabilityFiltering(t *testing.T) {
+	// Default agent can call every registered MCP tool.
+	agentCaps := proto.DefaultAgentCapabilities()
+	access := ToolAccessForActor(agentCaps)
+	if len(access) != 31 {
+		t.Fatalf("expected 31 tools, got %d", len(access))
+	}
+	for _, a := range access {
+		if !a.Callable {
+			t.Errorf("expected %s callable for default agent", a.Name)
+		}
+	}
+}
+
+func TestToolsListIncludesAllRegistered(t *testing.T) {
 	s := NewServer()
 	RegisterTools(s)
-
-	agentCaps := proto.DefaultAgentCapabilities()
-	visible := 0
-	for _, tool := range s.tools {
-		if tool.CapabilityMethod == "" || agentCaps.IsAllowed(tool.CapabilityMethod) {
-			visible++
-		}
-	}
-	if visible >= len(s.tools) {
-		t.Fatalf("expected some tools hidden for default agent, visible=%d total=%d", visible, len(s.tools))
-	}
-
-	hidden := map[string]bool{}
-	for name, tool := range s.tools {
-		if tool.CapabilityMethod != "" && !agentCaps.IsAllowed(tool.CapabilityMethod) {
-			hidden[name] = true
-		}
-	}
-	for _, name := range []string{"create_project", "delete_issue", "delete_project"} {
-		if !hidden[name] {
-			t.Errorf("expected %s to be hidden for default agent", name)
-		}
-	}
-	for _, name := range []string{"list_issues", "create_issue", "update_issue_state"} {
-		if hidden[name] {
-			t.Errorf("expected %s to remain visible for default agent", name)
-		}
+	if len(RegisteredToolNames()) != len(s.tools) {
+		t.Fatalf("RegisteredToolNames mismatch")
 	}
 }
 

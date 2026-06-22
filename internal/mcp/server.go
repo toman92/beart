@@ -188,14 +188,23 @@ func (s *Server) handleToolsList(ctx context.Context, req *proto.Request) error 
 		return s.transport.WriteError(req.ID, MCPCodeInternalError, fmt.Sprintf("daemon unavailable: %v", err), nil)
 	}
 
-	caps := s.Actor().Capabilities
+	// List every registered tool. Capability enforcement happens on tools/call and in
+	// the daemon — hosts like Cursor cache tools/list and may not refresh after cap
+	// upgrades, so hiding tools here causes stale 27-tool snapshots.
 	defs := make([]ToolDefinition, 0, len(s.tools))
 	for _, t := range s.tools {
-		if t.CapabilityMethod != "" && !caps.IsAllowed(t.CapabilityMethod) {
-			continue
-		}
 		defs = append(defs, t.Definition)
 	}
+
+	actor := s.Actor()
+	callable := 0
+	for _, t := range s.tools {
+		if t.CapabilityMethod == "" || actor.Capabilities.IsAllowed(t.CapabilityMethod) {
+			callable++
+		}
+	}
+	s.transport.Log("tools/list count=%d callable=%d actor=%s", len(defs), callable, actor.Name)
+
 	return s.transport.WriteResult(req.ID, ListToolsResult{Tools: defs})
 }
 
