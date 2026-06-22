@@ -11,6 +11,42 @@ import (
 
 const defaultLabelColor = "#888888"
 
+type defaultProjectLabel struct {
+	name  string
+	color string
+}
+
+// defaultProjectLabels are seeded on project.create when seed_labels is true (default).
+var defaultProjectLabels = []defaultProjectLabel{
+	{name: "bug", color: "#d73a4a"},
+	{name: "feature", color: "#0066cc"},
+	{name: "docs", color: "#aaaaaa"},
+	{name: "ci", color: "#00ffff"},
+	{name: "ops", color: "#aaaa00"},
+	{name: "cli", color: "#00ff00"},
+	{name: "core", color: "#ff0000"},
+	{name: "daemon", color: "#0000ff"},
+	{name: "ipc", color: "#ff8800"},
+	{name: "mcp", color: "#aa00ff"},
+	{name: "tui", color: "#ff00ff"},
+}
+
+func projectSeedLabels(enabled *bool) bool {
+	if enabled == nil {
+		return true
+	}
+	return *enabled
+}
+
+func (w *Writer) seedDefaultLabels(tx *sql.Tx, projectID, actorID string) *proto.RPCError {
+	for _, dl := range defaultProjectLabels {
+		if _, rpcErr := w.ensureLabel(tx, projectID, dl.name, dl.color, actorID); rpcErr != nil {
+			return rpcErr
+		}
+	}
+	return nil
+}
+
 func normalizeLabelName(name string) (string, *proto.RPCError) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {

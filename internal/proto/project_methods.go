@@ -6,6 +6,7 @@ type ProjectCreateParams struct {
 	Description        string `json:"description,omitempty"`
 	AutoCompleteParent string `json:"auto_complete_parent,omitempty"`
 	AutoReopenParent   *bool  `json:"auto_reopen_parent,omitempty"`
+	SeedLabels         *bool  `json:"seed_labels,omitempty"`
 	IdempotencyKey     string `json:"idempotency_key,omitempty"`
 }
 
