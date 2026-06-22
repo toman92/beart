@@ -70,13 +70,15 @@ CREATE TABLE labels (
     id          TEXT    PRIMARY KEY CHECK(length(id) == 36),
     project_id  TEXT    NOT NULL,
     name        TEXT    NOT NULL CHECK(length(trim(name)) > 0),
+    name_key    TEXT    NOT NULL CHECK(length(trim(name_key)) > 0),  -- lower(trim(name)); migration 002
     color       TEXT    NOT NULL DEFAULT '',                -- hex e.g. '#ff5733' (validated app-level)
     version     INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT    NOT NULL,
     updated_at  TEXT    NOT NULL,
     FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE RESTRICT,
-    UNIQUE(project_id, name)
+    UNIQUE(project_id, name)  -- exact display name (legacy); case-insensitive via name_key index
 );
+CREATE UNIQUE INDEX idx_labels_project_name_key ON labels(project_id, name_key);
 
 -- 5. issues: central work entity, hierarchical nesting + soft delete
 CREATE TABLE issues (

@@ -30,8 +30,8 @@ func newTestDBWithKey(t *testing.T, key []byte) *DB {
 		t.Fatalf("loadMigrations: %v", err)
 	}
 	for _, m := range migrations {
-		if _, err := db.Writer.Exec(m.SQL); err != nil {
-			t.Fatalf("exec migration: %v", err)
+		if err := applyMigrationFromDir(db.Writer, m); err != nil {
+			t.Fatalf("apply migration %d: %v", m.Version, err)
 		}
 		if _, err := db.Writer.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.Version)); err != nil {
 			t.Fatalf("set version: %v", err)

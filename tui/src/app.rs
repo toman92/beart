@@ -117,7 +117,7 @@ pub enum CommandAction {
 pub struct QuickFilter {
     pub state: Option<String>,
     pub assignee_id: Option<String>,
-    pub label_id: Option<String>,
+    pub label_key: Option<String>,
     pub priority: Option<String>,
     pub project_id: Option<String>,
     pub iteration_id: Option<String>,
@@ -973,10 +973,17 @@ impl App {
         let label = self.labels[idx].clone();
         self.label_cycle_idx = (idx + 1) % self.labels.len();
 
-        if detail_labels.contains(&label.id) {
+        if detail_labels.iter().any(|id| {
+            self.labels
+                .iter()
+                .find(|l| &l.id == id)
+                .map(|l| l.name.as_str())
+                == Some(label.name.as_str())
+        }) {
             let params = proto::LabelUnassignParams {
                 issue_id: issue.id.clone(),
-                label_ids: vec![label.id.clone()],
+                label_names: vec![label.name.clone()],
+                label_ids: vec![],
             };
             self.rpc_mutate_with_status(
                 proto::METHOD_LABEL_UNASSIGN,
@@ -988,7 +995,8 @@ impl App {
         } else {
             let params = proto::LabelAssignParams {
                 issue_id: issue.id.clone(),
-                label_ids: vec![label.id.clone()],
+                label_names: vec![label.name.clone()],
+                label_ids: vec![],
             };
             self.rpc_mutate_with_status(
                 proto::METHOD_LABEL_ASSIGN,
@@ -1642,14 +1650,31 @@ impl App {
             items.push(SidebarEntry {
                 label: format!("  {}", l.name),
                 kind: SidebarEntryKind::Label,
-                id: Some(l.id.clone()),
+                id: Some(l.name.clone()),
                 header_count: 0,
             });
         }
         items
     }
 
-    pub fn format_active_filters(&self) -> Option<String> {
+    /// Cross-project attribute filters cleared when entering project/iteration scope.
+    fn clear_cross_project_filters(&mut self) {
+        self.quick_filters.label_key = None;
+    }
+
+    pub fn has_active_filters(&self) -> bool {
+        build_filter_from_quick(&self.quick_filters).is_some()
+    }
+
+    pub fn empty_issues_hint(&self) -> String {
+        if let Some(summary) = self.filter_summary() {
+            format!("No issues match ({summary}) — press f x to clear filters")
+        } else {
+            "No issues".into()
+        }
+    }
+
+    fn filter_summary(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(ref pid) = self.quick_filters.project_id {
             let name = self
@@ -1669,14 +1694,8 @@ impl App {
                 .unwrap_or_else(|| iid[..8.min(iid.len())].to_string());
             parts.push(format!("iteration {name}"));
         }
-        if let Some(ref lid) = self.quick_filters.label_id {
-            let name = self
-                .labels
-                .iter()
-                .find(|l| &l.id == lid)
-                .map(|l| l.name.clone())
-                .unwrap_or_else(|| lid[..8.min(lid.len())].to_string());
-            parts.push(format!("label {name}"));
+        if let Some(ref key) = self.quick_filters.label_key {
+            parts.push(format!("label {key}"));
         }
         if let Some(ref state) = self.quick_filters.state {
             parts.push(format!("state {state}"));
@@ -1699,8 +1718,13 @@ impl App {
         if parts.is_empty() {
             None
         } else {
-            Some(format!("Filter: {}", parts.join(", ")))
+            Some(parts.join(", "))
         }
+    }
+
+    pub fn format_active_filters(&self) -> Option<String> {
+        self.filter_summary()
+            .map(|summary| format!("Filter: {summary}"))
     }
 
     pub fn view_list_title(&self) -> String {
@@ -1804,6 +1828,7 @@ impl App {
         self.quick_filters.assignee_id = None;
         self.quick_filters.blocked = None;
         self.quick_filters.iteration_id = None;
+        self.clear_cross_project_filters();
         self.quick_filters.project_id = Some(project_id);
         self.set_status(format!("View: project {identifier}"));
         self.focus = FocusPane::IssueList;
@@ -1827,6 +1852,7 @@ impl App {
         self.quick_filters.state = None;
         self.quick_filters.assignee_id = None;
         self.quick_filters.blocked = None;
+        self.clear_cross_project_filters();
         self.quick_filters.iteration_id = Some(iteration_id);
         self.quick_filters.project_id = project_id;
         self.set_status(format!("View: iteration {name}"));
@@ -1862,6 +1888,7 @@ impl App {
         match entry.kind {
             SidebarEntryKind::Header => return false,
             SidebarEntryKind::Project => {
+                self.clear_cross_project_filters();
                 self.quick_filters.project_id = entry.id.clone();
                 self.quick_filters.iteration_id = None;
                 self.view = View::Project;
@@ -1869,6 +1896,7 @@ impl App {
                 self.set_status(format!("Filter: project {name}"));
             }
             SidebarEntryKind::Iteration => {
+                self.clear_cross_project_filters();
                 self.quick_filters.iteration_id = entry.id.clone();
                 if let Some(ref iid) = entry.id {
                     if let Some(iter) = self.iterations.iter().find(|i| &i.id == iid) {
@@ -1880,7 +1908,7 @@ impl App {
                 self.set_status(format!("Filter: iteration {name}"));
             }
             SidebarEntryKind::Label => {
-                self.quick_filters.label_id = entry.id.clone();
+                self.quick_filters.label_key = entry.id.clone();
                 let name = entry.label.trim();
                 self.set_status(format!("Filter: label {name}"));
             }
@@ -1903,6 +1931,9 @@ impl App {
                     self.detail_issue = None;
                     self.detail_activities.clear();
                     self.detail_comments.clear();
+                    if self.has_active_filters() {
+                        self.set_status(self.empty_issues_hint());
+                    }
                 }
             }
             Err(e) => self.handle_client_error("load issues", e),
@@ -1929,17 +1960,17 @@ impl App {
             self.set_status("No labels — create via CLI".into());
             return;
         }
-        let next_idx = match &self.quick_filters.label_id {
+        let next_idx = match &self.quick_filters.label_key {
             Some(current) => self
                 .labels
                 .iter()
-                .position(|l| l.id == *current)
+                .position(|l| l.name == *current)
                 .map(|i| (i + 1) % self.labels.len())
                 .unwrap_or(0),
             None => 0,
         };
         let label = &self.labels[next_idx];
-        self.quick_filters.label_id = Some(label.id.clone());
+        self.quick_filters.label_key = Some(label.name.clone());
         self.set_status(format!("Filter: label {}", label.name));
         self.apply_filter_and_refetch();
     }
@@ -2150,7 +2181,7 @@ fn format_state_update_error(
 fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
     if qf.state.is_none()
         && qf.assignee_id.is_none()
-        && qf.label_id.is_none()
+        && qf.label_key.is_none()
         && qf.priority.is_none()
         && qf.project_id.is_none()
         && qf.iteration_id.is_none()
@@ -2164,7 +2195,7 @@ fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
     Some(proto::Filter {
         state: qf.state.clone(),
         assignee_id: qf.assignee_id.clone(),
-        label_id: qf.label_id.clone(),
+        label_key: qf.label_key.clone(),
         priority: qf.priority.clone(),
         project_id: qf.project_id.clone(),
         iteration_id: qf.iteration_id.clone(),

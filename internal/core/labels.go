@@ -52,7 +52,7 @@ func normalizeLabelName(name string) (string, *proto.RPCError) {
 	if trimmed == "" {
 		return "", proto.ErrValidation("name", "required")
 	}
-	return trimmed, nil
+	return strings.ToLower(trimmed), nil
 }
 
 func isUniqueConstraint(err error) bool {

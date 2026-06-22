@@ -525,5 +525,5 @@ func runInitMigrations(db *sql.DB) error {
 			return fmt.Errorf("commit migration %d: %w", m.Version, err)
 		}
 	}
-	return nil
+	return core.EnsureMigration002(db)
 }

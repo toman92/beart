@@ -28,6 +28,7 @@ const (
 	MethodLabelDelete   = "label.delete"
 	MethodLabelAssign   = "label.assign"
 	MethodLabelUnassign = "label.unassign"
+	MethodLabelDedupe   = "label.dedupe"
 
 	MethodIssueCreate          = "issue.create"
 	MethodIssueGet              = "issue.get"

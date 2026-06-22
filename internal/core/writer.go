@@ -235,6 +235,8 @@ func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage, acto
 		return w.execLabelAssign(tx, params, actorID)
 	case proto.MethodLabelUnassign:
 		return w.execLabelUnassign(tx, params, actorID)
+	case proto.MethodLabelDedupe:
+		return w.execLabelDedupe(tx, params, actorID)
 	case proto.MethodDependencyAdd:
 		return w.execDependencyAdd(tx, params, actorID)
 	case proto.MethodDependencyRemove:
@@ -1129,7 +1131,12 @@ func (w *Writer) execLabelUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 	}
 	updates := map[string]interface{}{}
 	if p.Name != nil {
-		updates["name"] = *p.Name
+		n, rpcErr := normalizeLabelName(*p.Name)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		updates["name"] = n
+		updates["name_key"] = labelNameKey(n)
 	}
 	if p.Color != nil {
 		updates["color"] = *p.Color
@@ -1242,6 +1249,46 @@ func (w *Writer) execLabelUnassign(tx *sql.Tx, params json.RawMessage, actorID s
 		return nil, rpcErr
 	}
 	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execLabelDedupe(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
+	p, rpcErr := rawTo[proto.LabelDedupeParams](params)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if p.ProjectID == "" {
+		return nil, proto.ErrValidation("project_id", "required")
+	}
+	project, err := w.store.GetProject(tx, p.ProjectID)
+	if err != nil {
+		return nil, proto.ErrNotFound("project", p.ProjectID)
+	}
+	if p.DryRun {
+		count, err := w.store.CountCaseDuplicateLabels(tx, project.ID)
+		if err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+		return reply(proto.LabelDedupeResult{Merged: count, DryRun: true})
+	}
+	merged, err := w.store.MergeCaseDuplicateLabels(tx, project.ID)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	if merged > 0 {
+		now := NowMS()
+		act := &proto.Activity{
+			ID:        NewUUIDv7(),
+			IssueID:   nil,
+			ActorID:   actorID,
+			Scope:     "system",
+			EventType: "dedupe_labels",
+			CreatedAt: now,
+		}
+		if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
+	return reply(proto.LabelDedupeResult{Merged: merged, DryRun: false})
 }
 
 func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {

@@ -369,6 +369,13 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 		whereClauses = append(whereClauses, "i.id IN (SELECT issue_id FROM issue_labels WHERE label_id = ?)")
 		args = append(args, filter.LabelID)
 	}
+	if filter.LabelKey != "" {
+		whereClauses = append(whereClauses, `i.id IN (
+			SELECT il.issue_id FROM issue_labels il
+			JOIN labels l ON l.id = il.label_id
+			WHERE l.name_key = ?)`)
+		args = append(args, labelNameKey(filter.LabelKey))
+	}
 	if filter.BlockedBy != nil && *filter.BlockedBy {
 		whereClauses = append(whereClauses, "i.id IN (SELECT blocked_issue_id FROM issue_dependencies)")
 	}
@@ -588,10 +595,11 @@ func (s *Store) ListIterations(q Querier, projectID string, limit int) ([]*proto
 }
 
 func (s *Store) CreateLabel(q Querier, l *proto.Label) error {
+	key := labelNameKey(l.Name)
 	_, err := q.Exec(
-		`INSERT INTO labels (id, project_id, name, color, version, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 1, ?, ?)`,
-		l.ID, l.ProjectID, l.Name, l.Color, l.CreatedAt, l.UpdatedAt,
+		`INSERT INTO labels (id, project_id, name, name_key, color, version, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+		l.ID, l.ProjectID, l.Name, key, l.Color, l.CreatedAt, l.UpdatedAt,
 	)
 	return err
 }
@@ -612,7 +620,7 @@ func (s *Store) GetLabelByProjectAndName(q Querier, projectID, name string) (*pr
 	var l proto.Label
 	err := q.QueryRow(
 		`SELECT id, project_id, name, color, version, created_at, updated_at
-		 FROM labels WHERE project_id = ? AND name = ?`, projectID, name,
+		 FROM labels WHERE project_id = ? AND name_key = ?`, projectID, labelNameKey(name),
 	).Scan(&l.ID, &l.ProjectID, &l.Name, &l.Color, &l.Version, &l.CreatedAt, &l.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -666,12 +674,16 @@ func (s *Store) ListLabels(q Querier, projectID string, limit int) ([]*proto.Lab
 	if projectID != "" {
 		rows, err = q.Query(
 			`SELECT id, project_id, name, color, version, created_at, updated_at
-			 FROM labels WHERE project_id = ? ORDER BY name LIMIT ?`, projectID, limit,
+			 FROM labels WHERE project_id = ? ORDER BY name_key LIMIT ?`, projectID, limit,
 		)
 	} else {
 		rows, err = q.Query(
-			`SELECT id, project_id, name, color, version, created_at, updated_at
-			 FROM labels ORDER BY name LIMIT ?`, limit,
+			`SELECT l.id, l.project_id, l.name, l.color, l.version, l.created_at, l.updated_at
+			 FROM labels l
+			 INNER JOIN (
+			   SELECT name_key, MIN(id) AS keep_id FROM labels GROUP BY name_key
+			 ) d ON l.id = d.keep_id
+			 ORDER BY l.name_key LIMIT ?`, limit,
 		)
 	}
 	if err != nil {

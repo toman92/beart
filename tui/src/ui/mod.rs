@@ -180,8 +180,13 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let inner_width = area.width.saturating_sub(2) as usize;
 
-    let list_items: Vec<ListItem> = app
-        .issues
+    let list_items: Vec<ListItem> = if app.issues.is_empty() && !app.loading {
+        vec![ListItem::new(Line::from(Span::styled(
+            app.empty_issues_hint(),
+            Style::default().fg(Color::DarkGray),
+        )))]
+    } else {
+        app.issues
         .iter()
         .enumerate()
         .map(|(i, issue)| {
@@ -251,7 +256,8 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
 
             ListItem::new(Text::from(lines)).style(style)
         })
-        .collect();
+        .collect()
+    };
 
     let block = Block::default()
         .borders(Borders::ALL)
