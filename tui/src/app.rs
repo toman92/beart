@@ -1346,11 +1346,21 @@ impl App {
         Ok(())
     }
 
+    /// Project scope for sidebar iterations/labels when a project filter is active.
+    fn sidebar_project_scope(&self) -> Option<String> {
+        if let Some(ref pid) = self.quick_filters.project_id {
+            if self.projects.iter().any(|p| &p.id == pid) {
+                return Some(pid.clone());
+            }
+        }
+        None
+    }
+
     pub fn fetch_iterations(&mut self) -> Result<()> {
         let params = proto::IterationListParams {
-            project_id: None,
+            project_id: self.sidebar_project_scope(),
             page: proto::PageRequest {
-                limit: 50,
+                limit: 200,
                 cursor: None,
                 sort: None,
                 order: None,
@@ -1366,10 +1376,27 @@ impl App {
     }
 
     pub fn fetch_labels(&mut self) -> Result<()> {
+        let params = proto::LabelListParams {
+            project_id: self.sidebar_project_scope(),
+            page: proto::PageRequest {
+                limit: 200,
+                cursor: None,
+                sort: None,
+                order: None,
+                filter: None,
+            },
+        };
+        let params_value = serde_json::to_value(params)?;
         let result: proto::PageResponse<proto::Label> = self
             .client
-            .call_typed(proto::METHOD_LABEL_LIST, None)?;
+            .call_typed(proto::METHOD_LABEL_LIST, Some(params_value))?;
         self.labels = result.items;
+        Ok(())
+    }
+
+    pub fn fetch_sidebar_metadata(&mut self) -> Result<()> {
+        self.fetch_iterations()?;
+        self.fetch_labels()?;
         Ok(())
     }
 
@@ -1769,6 +1796,9 @@ impl App {
 
     pub fn apply_filter_and_refetch(&mut self) {
         self.selected_issue_idx = 0;
+        if let Err(e) = self.fetch_sidebar_metadata() {
+            self.handle_client_error("load sidebar", e);
+        }
         match self.fetch_all_issues() {
             Ok(()) => {
                 if !self.issues.is_empty() {
