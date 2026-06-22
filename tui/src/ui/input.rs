@@ -1,6 +1,6 @@
 use crate::app::{App, CommandAction, FocusPane, View};
 use crate::proto;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputResult {
@@ -17,6 +17,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
         return handle_command_palette_key(app, key);
     }
 
+    if app.modal.is_open() {
+        return handle_modal_key(app, key);
+    }
+
+    if key.modifiers == KeyModifiers::SHIFT && key.code == KeyCode::Char('O') {
+        app.toggle_issue_sort_order();
+        return InputResult::Handled;
+    }
+
     match key.code {
         KeyCode::Char('q') => return InputResult::Quit,
         KeyCode::Char('?') => {
@@ -25,7 +34,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             app.help_visible_lines = 0;
         }
         KeyCode::Char('j') | KeyCode::Down => {
-            if app.view == View::Activity {
+            if app.view == View::Board && app.board_detail_open {
+                app.detail_scroll_down();
+            } else if app.view == View::Activity {
                 match app.focus {
                     FocusPane::Sidebar => {
                         let items = app.sidebar_entries().len();
@@ -36,6 +47,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                         app.activity_scroll_down();
                     }
                 }
+            } else if app.view == View::Board && app.focus == FocusPane::Board {
+                app.board_scroll_down();
             } else {
                 match app.focus {
                     FocusPane::IssueList => {
@@ -44,6 +57,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                         );
                         app.select_issue(next);
                     }
+                    FocusPane::Detail => app.detail_scroll_down(),
                     FocusPane::Sidebar => {
                         let items = app.sidebar_entries().len();
                         app.sidebar_selected =
@@ -54,7 +68,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             }
         }
         KeyCode::Char('k') | KeyCode::Up => {
-            if app.view == View::Activity {
+            if app.view == View::Board && app.board_detail_open {
+                app.detail_scroll_up();
+            } else if app.view == View::Activity {
                 match app.focus {
                     FocusPane::Sidebar => {
                         app.sidebar_selected = app.sidebar_selected.saturating_sub(1);
@@ -63,12 +79,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                         app.activity_selected = app.activity_selected.saturating_sub(1);
                     }
                 }
+            } else if app.view == View::Board && app.focus == FocusPane::Board {
+                app.board_scroll_up();
             } else {
                 match app.focus {
                     FocusPane::IssueList => {
                         let next = app.selected_issue_idx.saturating_sub(1);
                         app.select_issue(next);
                     }
+                    FocusPane::Detail => app.detail_scroll_up(),
                     FocusPane::Sidebar => {
                         app.sidebar_selected = app.sidebar_selected.saturating_sub(1);
                     }
@@ -76,39 +95,122 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                 }
             }
         }
-        KeyCode::Char('h') | KeyCode::Left => {
-            if app.view == View::Activity {
+        KeyCode::Char('h') => {
+            if app.view == View::Board && app.focus == FocusPane::Board && !app.board_detail_open {
+                app.board_shift_column(-1);
+            } else if app.view == View::Activity {
                 app.focus = FocusPane::Sidebar;
+            } else if app.view == View::Board {
+                app.focus = match app.focus {
+                    FocusPane::Detail => FocusPane::Board,
+                    FocusPane::Board => FocusPane::Sidebar,
+                    FocusPane::Sidebar => FocusPane::Sidebar,
+                    FocusPane::IssueList => FocusPane::Sidebar,
+                };
             } else {
                 app.focus = match app.focus {
                     FocusPane::Detail => FocusPane::IssueList,
                     FocusPane::IssueList => FocusPane::Sidebar,
                     FocusPane::Sidebar => FocusPane::Sidebar,
+                    FocusPane::Board => FocusPane::Sidebar,
                 };
             }
         }
-        KeyCode::Char('l') | KeyCode::Right => {
-            if app.view == View::Activity {
+        KeyCode::Left => {
+            if app.view == View::Board && app.focus == FocusPane::Board && !app.board_detail_open {
+                app.board_shift_column(-1);
+            } else if app.view == View::Activity {
+                app.focus = FocusPane::Sidebar;
+            } else if app.view == View::Board {
+                app.focus = match app.focus {
+                    FocusPane::Detail => FocusPane::Board,
+                    FocusPane::Board => FocusPane::Sidebar,
+                    FocusPane::Sidebar => FocusPane::Sidebar,
+                    FocusPane::IssueList => FocusPane::Sidebar,
+                };
+            } else {
+                app.focus = match app.focus {
+                    FocusPane::Detail => FocusPane::IssueList,
+                    FocusPane::IssueList => FocusPane::Sidebar,
+                    FocusPane::Sidebar => FocusPane::Sidebar,
+                    FocusPane::Board => FocusPane::Sidebar,
+                };
+            }
+        }
+        KeyCode::Char('l') => {
+            if app.view == View::Board && app.focus == FocusPane::Board && !app.board_detail_open {
+                app.board_shift_column(1);
+            } else {
+                app.cycle_issue_label();
+            }
+        }
+        KeyCode::Right => {
+            if app.view == View::Board && app.focus == FocusPane::Board && !app.board_detail_open {
+                app.board_shift_column(1);
+            } else if app.view == View::Activity {
                 app.focus = FocusPane::Detail;
+            } else if app.view == View::Board {
+                app.focus = match app.focus {
+                    FocusPane::Sidebar => FocusPane::Board,
+                    FocusPane::Board => FocusPane::Detail,
+                    FocusPane::Detail => FocusPane::Detail,
+                    FocusPane::IssueList => FocusPane::Detail,
+                };
             } else {
                 app.focus = match app.focus {
                     FocusPane::Sidebar => FocusPane::IssueList,
                     FocusPane::IssueList => FocusPane::Detail,
                     FocusPane::Detail => FocusPane::Detail,
+                    FocusPane::Board => FocusPane::Detail,
                 };
             }
+        }
+        KeyCode::Char('{') | KeyCode::Char('[')
+            if app.view == View::Board
+                && app.focus == FocusPane::Board
+                && !app.board_detail_open =>
+        {
+            app.move_board_issue_column(-1);
+        }
+        KeyCode::Char(']') if app.view == View::Activity && app.focus != FocusPane::Sidebar => {
+            if app.has_more_activities() {
+                app.load_more_activities();
+            } else {
+                app.set_status("No more activity events".into());
+            }
+        }
+        KeyCode::Char('}') | KeyCode::Char(']')
+            if app.view == View::Board
+                && app.focus == FocusPane::Board
+                && !app.board_detail_open =>
+        {
+            app.move_board_issue_column(1);
+        }
+        KeyCode::Char('<') if app.view == View::Board && app.focus == FocusPane::Board => {
+            app.cycle_selected_issue_state(true);
+        }
+        KeyCode::Char('>') if app.view == View::Board && app.focus == FocusPane::Board => {
+            app.cycle_selected_issue_state(false);
         }
         KeyCode::Tab => {
             if app.view == View::Activity {
                 app.focus = match app.focus {
                     FocusPane::Sidebar => FocusPane::Detail,
+                    FocusPane::Detail | FocusPane::IssueList | FocusPane::Board => {
+                        FocusPane::Sidebar
+                    }
+                };
+            } else if app.view == View::Board {
+                app.focus = match app.focus {
+                    FocusPane::Sidebar => FocusPane::Board,
+                    FocusPane::Board => FocusPane::Detail,
                     FocusPane::Detail | FocusPane::IssueList => FocusPane::Sidebar,
                 };
             } else {
                 app.focus = match app.focus {
                     FocusPane::Sidebar => FocusPane::IssueList,
                     FocusPane::IssueList => FocusPane::Detail,
-                    FocusPane::Detail => FocusPane::Sidebar,
+                    FocusPane::Detail | FocusPane::Board => FocusPane::Sidebar,
                 };
             }
         }
@@ -123,33 +225,40 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                         app.focus = FocusPane::Detail;
                     }
                 }
+                FocusPane::Board => {
+                    if app.board_col_count(app.board_column) > 0 {
+                        app.select_board_issue(
+                            app.board_column,
+                            app.board_selected[app.board_column],
+                        );
+                        app.board_detail_open = true;
+                        app.reset_detail_scroll();
+                    }
+                }
                 FocusPane::Detail => {}
             }
+        }
+        KeyCode::Esc if app.view == View::Board && app.board_detail_open => {
+            app.board_detail_open = false;
         }
         KeyCode::Char('r') => {
             app.refresh();
             app.set_status("Refreshed".into());
         }
-        KeyCode::Char(']') if app.view == View::Activity && app.focus != FocusPane::Sidebar => {
-            if app.has_more_activities() {
-                app.load_more_activities();
-            } else {
-                app.set_status("No more activity events".into());
-            }
-        }
         KeyCode::Char('n') => {
             app.set_status("To create an issue, use the CLI: beart issue create".into());
         }
         KeyCode::Char('s') => {
-            if let Some(issue) = app.issues.get(app.selected_issue_idx).cloned() {
-                cycle_state(app, &issue, false);
-            }
+            app.cycle_selected_issue_state(false);
         }
         KeyCode::Char('S') => {
-            if let Some(issue) = app.issues.get(app.selected_issue_idx).cloned() {
-                cycle_state(app, &issue, true);
-            }
+            app.cycle_selected_issue_state(true);
         }
+        KeyCode::Char('a') => app.cycle_issue_assignee(),
+        KeyCode::Char('p') => app.cycle_issue_priority(),
+        KeyCode::Char('d') => app.open_due_modal(),
+        KeyCode::Char('c') => app.open_comment_modal(),
+        KeyCode::Char('x') => app.open_delete_confirm(),
         KeyCode::Char('/') => {
             app.command_palette.open = true;
             app.command_palette.input = String::new();
@@ -163,6 +272,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
         KeyCode::Char('f') => {
             return InputResult::Handled;
         }
+        KeyCode::Char('o') => {
+            return InputResult::Handled;
+        }
         KeyCode::Char(':') | KeyCode::Char(';') => {
             app.command_palette.open = true;
             app.command_palette.input = String::new();
@@ -174,6 +286,38 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
     }
 
     InputResult::Handled
+}
+
+fn handle_modal_key(app: &mut App, key: KeyEvent) -> InputResult {
+    use crate::app::Modal;
+
+    match key.code {
+        KeyCode::Esc => app.cancel_modal(),
+        KeyCode::Enter => match &app.modal {
+            Modal::TextInput(_) => app.submit_modal(),
+            Modal::Confirm(_) => {}
+            Modal::None => {}
+        },
+        KeyCode::Char('y') if matches!(app.modal, Modal::Confirm(_)) => app.confirm_modal(),
+        KeyCode::Char('n') if matches!(app.modal, Modal::Confirm(_)) => app.cancel_modal(),
+        KeyCode::Char(c) if matches!(app.modal, Modal::TextInput(_)) => app.modal_insert_char(c),
+        KeyCode::Backspace if matches!(app.modal, Modal::TextInput(_)) => app.modal_delete_char(),
+        _ => {}
+    }
+    InputResult::Handled
+}
+
+pub fn handle_o_leader(app: &mut App, key: KeyEvent) -> bool {
+    let field = match key.code {
+        KeyCode::Char('u') => "updated_at",
+        KeyCode::Char('c') => "created_at",
+        KeyCode::Char('p') => "priority",
+        KeyCode::Char('d') => "due_date",
+        KeyCode::Char('k') => "sequence_number",
+        _ => return false,
+    };
+    app.set_issue_sort_field(field);
+    true
 }
 
 pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
@@ -191,8 +335,7 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
             true
         }
         KeyCode::Char('b') => {
-            app.view = View::Board;
-            app.apply_filter_and_refetch();
+            app.enter_board_view();
             true
         }
         KeyCode::Char('B') => {
@@ -346,6 +489,7 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
                             View::Project => app.enter_project_view(),
                             View::Iteration => app.enter_iteration_view(),
                             View::Activity => app.enter_activity_view(),
+                            View::Board => app.enter_board_view(),
                             other => {
                                 app.view = other;
                                 let _ = app.fetch_all_issues();
@@ -398,57 +542,4 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
         _ => {}
     }
     InputResult::Handled
-}
-
-fn cycle_state(app: &mut App, issue: &proto::Issue, reverse: bool) {
-    let next = if !reverse {
-        match issue.state.as_str() {
-            proto::STATE_BACKLOG => proto::STATE_TODO,
-            proto::STATE_TODO => proto::STATE_IN_PROGRESS,
-            proto::STATE_IN_PROGRESS => proto::STATE_REVIEW,
-            proto::STATE_REVIEW => proto::STATE_DONE,
-            proto::STATE_DONE => proto::STATE_TODO,
-            _ => proto::STATE_TODO,
-        }
-    } else {
-        match issue.state.as_str() {
-            proto::STATE_BACKLOG => proto::STATE_DONE,
-            proto::STATE_TODO => proto::STATE_BACKLOG,
-            proto::STATE_IN_PROGRESS => proto::STATE_TODO,
-            proto::STATE_REVIEW => proto::STATE_IN_PROGRESS,
-            proto::STATE_DONE => proto::STATE_REVIEW,
-            _ => proto::STATE_BACKLOG,
-        }
-    };
-
-    let params = proto::IssueUpdateStateParams {
-        issue_id: issue.id.clone(),
-        state: next.to_string(),
-        expected_version: issue.version,
-        idempotency_key: None,
-    };
-
-    match serde_json::to_value(params) {
-        Ok(params_value) => {
-            match app
-                .client
-                .call(proto::METHOD_ISSUE_UPDATE_STATE, Some(params_value))
-            {
-                Ok(resp) => {
-                    if resp.error.is_some() {
-                        app.set_status(format!("Failed to update state: {:?}", resp.error));
-                    } else {
-                        app.set_status(format!("{} → {}", issue.issue_key, next));
-                        let _ = app.fetch_all_issues();
-                    }
-                }
-                Err(e) => {
-                    app.set_status(format!("Error: {}", e));
-                }
-            }
-        }
-        Err(e) => {
-            app.set_status(format!("Serialization error: {}", e));
-        }
-    }
 }

@@ -109,10 +109,22 @@ free.
 
 In **Activity** view the detail pane lists the global feed with **cursor pagination** (50 events per page). Keys: `j`/`k` scroll; `]` or `j` at the last loaded row fetches the next page (selection lands on the first new row at the top of the viewport). Title shows `N loaded+` when more history exists; `r` refreshes from the newest events.
 
-The **Board** view groups issues into horizontal panes by state; move issues across
-panes with `h`/`l` or drag-like key commands (`>`/`<` to advance/regress state).
+The **Board** view uses the **full terminal width** for kanban columns (no sidebar/detail panes). Keys with board column focus:
+- `h`/`l` or arrow keys — **focus** the previous/next column (including empty columns)
+- `{`/`}` or `[`/`]` — **move the selected issue** to the previous/next column (state changes; leftmost column is backlog)
+- `j`/`k` — scroll within the focused column
+- `s`/`S` — cycle state forward/backward (`done` reopens to `todo`; return to backlog via `todo` or `{` column steps)
+- `Enter` — open issue detail in an overlay (`Esc` to close; `j`/`k` scrolls within overlay)
 
-## 6. Quick filters (1-2 keys via `f`)
+## 6. Sort order (`o` leader)
+
+Change issue list sort (session-persisted):
+- `o u` — updated_at · `o c` — created_at (default) · `o p` — priority · `o d` — due_date · `o k` — sequence_number
+- `O` (shift) — toggle asc/desc
+
+Current sort is shown in the issue list header and status bar.
+
+## 7. Quick filters (1-2 keys via `f`)
 
 `f` opens a filter menu; common presets are single-key:
 - `s` by state · `a` by assignee · `l` by label · `p` by priority · `P` by project ·
@@ -120,7 +132,7 @@ panes with `h`/`l` or drag-like key commands (`>`/`<` to advance/regress state).
 
 Filters compose (e.g. project=ENG + label=bug + state=in_progress).
 
-## 7. Info density & attribution (D-20)
+## 8. Info density & attribution (D-20)
 
 - Configurable compact/comfortable row height.
 - Inline **counts** (children, blockers).
@@ -129,7 +141,7 @@ Filters compose (e.g. project=ENG + label=bug + state=in_progress).
 - Color by state/priority; dim soft-deleted (only shown when `deleted` filter on, user
   capability).
 
-## 8. Live updates (D-11)
+## 9. Live updates (D-11)
 
 - On connect: call `subscribe` (all events within actor visibility).
 - On a notification: re-render the affected row(s); if the selected issue changed,
@@ -140,13 +152,13 @@ Filters compose (e.g. project=ENG + label=bug + state=in_progress).
 - Connection loss: show a status-bar warning + auto-reconnect with backoff; on reconnect
   re-subscribe + re-fetch.
 
-## 9. Markdown rendering
+## 10. Markdown rendering
 
 - Render `description` + comment `body` as markdown in the detail pane (ratatui has
   markdown renderers; keep to a safe subset — headings, lists, code, links, emphasis).
 - Raw markdown available via a toggle (`m`).
 
-## 10. Editing flows
+## 11. Editing flows
 
 - **New issue** (`n`): opens a form (project, title, description [markdown editor],
   state, priority, assignee, labels, due, parent, iteration). Submits with
@@ -158,7 +170,7 @@ Filters compose (e.g. project=ENG + label=bug + state=in_progress).
 - **Comment** (`c`): opens an inline markdown editor; add/update with optimistic
   versioning.
 
-## 11. Shared client crate (D-30)
+## 12. Shared client crate (D-30)
 
 - `tui/client` is a shared Rust crate wrapping the UDS + length-prefixed JSON-RPC +
   `session.hello` + subscribe. The **GTK4 GUI (roadmap)** reuses this crate so both UIs
@@ -168,7 +180,7 @@ Filters compose (e.g. project=ENG + label=bug + state=in_progress).
   that sends a request and asserts the Rust struct round-trips) guard against drift;
   generated protocol bindings are roadmap.
 
-## 12. Footprint target (D-27)
+## 13. Footprint target (D-27)
 
 TUI cold start < 150 ms; tiny binary (no toolkit). Measured in CI (cargo bench + a
 startup-time harness). See `testing.md`.

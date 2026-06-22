@@ -89,6 +89,14 @@ func stringArg(args map[string]any, key string) string {
 	return v
 }
 
+// issueRefArg accepts either issue_id or issue_key (common agent mistake).
+func issueRefArg(args map[string]any) string {
+	if v := stringArg(args, "issue_id"); v != "" {
+		return v
+	}
+	return stringArg(args, "issue_key")
+}
+
 func stringPtrArg(args map[string]any, key string) *string {
 	v, ok := args[key].(string)
 	if !ok || v == "" {
@@ -373,7 +381,7 @@ func updateIssueTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueUpdateParams{
-				IssueID:         stringArg(args, "issue_id"),
+				IssueID:         issueRefArg(args),
 				Title:           stringPtrArg(args, "title"),
 				Description:     stringPtrArg(args, "description"),
 				Priority:        stringPtrArg(args, "priority"),
@@ -402,6 +410,7 @@ func updateIssueStateTool() *RegisteredTool {
 				"type": "object",
 				"properties": map[string]any{
 					"issue_id":         map[string]any{"type": "string", "description": "Issue UUID or key (e.g. BRT-47)"},
+					"issue_key":        map[string]any{"type": "string", "description": "Alias for issue_id — issue key (e.g. BRT-47)"},
 					"state":            map[string]any{"type": "string", "description": "Target state: backlog, todo, in_progress, review, done"},
 					"expected_version": map[string]any{"type": "number", "description": "Optimistic concurrency version"},
 					"idempotency_key":  map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
@@ -411,7 +420,7 @@ func updateIssueStateTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueUpdateStateParams{
-				IssueID:         stringArg(args, "issue_id"),
+				IssueID:         issueRefArg(args),
 				State:           stringArg(args, "state"),
 				ExpectedVersion: intArg(args, "expected_version"),
 				IdempotencyKey:  stringArg(args, "idempotency_key"),
@@ -433,14 +442,15 @@ func getIssueTool() *RegisteredTool {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"issue_id": map[string]any{"type": "string", "description": "Issue UUID or issue key (e.g. ENG-104)"},
+					"issue_id":  map[string]any{"type": "string", "description": "Issue UUID or issue key (e.g. ENG-104)"},
+					"issue_key": map[string]any{"type": "string", "description": "Alias for issue_id — issue key (e.g. ENG-104)"},
 				},
 				"required": []string{"issue_id"},
 			},
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueGetParams{
-				IssueID: stringArg(args, "issue_id"),
+				IssueID: issueRefArg(args),
 			}
 			result := &proto.IssueGetResult{}
 			if tr := callDaemon(ctx, s, proto.MethodIssueGet, params, result); tr != nil {
@@ -480,7 +490,7 @@ func getIssueTreeTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueGetTreeParams{
-				IssueID: stringArg(args, "issue_id"),
+				IssueID: issueRefArg(args),
 				Depth:   intArg(args, "depth"),
 			}
 			result := &proto.IssueTreeResult{}
@@ -688,7 +698,7 @@ func listDependenciesTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.DependencyListParams{
-				IssueID: stringArg(args, "issue_id"),
+				IssueID: issueRefArg(args),
 			}
 			result := &proto.DependencyListResult{}
 			if tr := callDaemon(ctx, s, proto.MethodDependencyList, params, result); tr != nil {
@@ -720,7 +730,7 @@ func addCommentTool() *RegisteredTool {
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			actor := s.Actor()
 			params := proto.CommentAddParams{
-				IssueID:        stringArg(args, "issue_id"),
+				IssueID:        issueRefArg(args),
 				AuthorID:       actor.ID,
 				Body:           stringArg(args, "body"),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
@@ -785,7 +795,7 @@ func listCommentsTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.CommentListParams{
-				IssueID: stringArg(args, "issue_id"),
+				IssueID: issueRefArg(args),
 				PageRequest: proto.PageRequest{
 					Limit:  intArg(args, "limit"),
 					Cursor: stringArg(args, "cursor"),
@@ -826,7 +836,7 @@ func manageLabelsTool() *RegisteredTool {
 			},
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
-			issueID := stringArg(args, "issue_id")
+			issueID := issueRefArg(args)
 			addLabels := stringSliceArg(args, "add_labels")
 			removeLabels := stringSliceArg(args, "remove_labels")
 
@@ -1086,7 +1096,7 @@ func listActivitiesTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.AuditListActivitiesParams{
-				IssueID: stringArg(args, "issue_id"),
+				IssueID: issueRefArg(args),
 				PageRequest: proto.PageRequest{
 					Limit:  intArg(args, "limit"),
 					Cursor: stringArg(args, "cursor"),
@@ -1211,7 +1221,7 @@ func deleteIssueTool() *RegisteredTool {
 		},
 		Handler: func(ctx context.Context, s *Server, args map[string]any) *ToolResult {
 			params := proto.IssueDeleteParams{
-				IssueID:        stringArg(args, "issue_id"),
+				IssueID:        issueRefArg(args),
 				IdempotencyKey: stringArg(args, "idempotency_key"),
 			}
 			if tr := callDaemon(ctx, s, proto.MethodIssueDelete, params, nil); tr != nil {

@@ -570,3 +570,23 @@ func TestListTemplatesResult(t *testing.T) {
 		t.Errorf("expected 5 templates, got %d", len(result.ResourceTemplates))
 	}
 }
+
+func TestIssueRefArg(t *testing.T) {
+	t.Run("issue_id preferred", func(t *testing.T) {
+		got := issueRefArg(map[string]any{"issue_id": "uuid-1", "issue_key": "BRT-1"})
+		if got != "uuid-1" {
+			t.Fatalf("got %q, want uuid-1", got)
+		}
+	})
+	t.Run("issue_key fallback", func(t *testing.T) {
+		got := issueRefArg(map[string]any{"issue_key": "BRT-53"})
+		if got != "BRT-53" {
+			t.Fatalf("got %q, want BRT-53", got)
+		}
+	})
+	t.Run("empty when neither", func(t *testing.T) {
+		if got := issueRefArg(map[string]any{}); got != "" {
+			t.Fatalf("got %q, want empty", got)
+		}
+	})
+}
