@@ -187,6 +187,7 @@ func createProjectTool() *RegisteredTool {
 					"description":          map[string]any{"type": "string", "description": "Project description"},
 					"auto_complete_parent": map[string]any{"type": "string", "description": "Auto-complete behavior: review, done, or off"},
 					"auto_reopen_parent":   map[string]any{"type": "boolean", "description": "Auto-reopen parent when child is reopened"},
+					"seed_labels":          map[string]any{"type": "boolean", "description": "Seed default labels (default true)"},
 					"idempotency_key":      map[string]any{"type": "string", "description": "Idempotency key for safe retry"},
 				},
 				"required": []string{"name", "identifier"},
@@ -203,6 +204,9 @@ func createProjectTool() *RegisteredTool {
 			}
 			if v, ok := args["auto_reopen_parent"].(bool); ok {
 				params.AutoReopenParent = &v
+			}
+			if v, ok := args["seed_labels"].(bool); ok {
+				params.SeedLabels = &v
 			}
 			params.IdempotencyKey = stringArg(args, "idempotency_key")
 

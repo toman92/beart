@@ -1213,11 +1213,12 @@ func handleProjectCreate(args []string, jsonOut bool) {
 	name := fs.String("name", "", "project name (required)")
 	identifier := fs.String("identifier", "", "project identifier 2-5 chars (required)")
 	description := fs.String("description", "", "project description")
+	noSeedLabels := fs.Bool("no-seed-labels", false, "skip seeding default labels")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	if *name == "" || *identifier == "" {
-		fmt.Fprintln(os.Stderr, "usage: beart project create --name \"...\" --identifier XX")
+		fmt.Fprintln(os.Stderr, "usage: beart project create --name \"...\" --identifier XX [--no-seed-labels]")
 		os.Exit(2)
 	}
 
@@ -1232,10 +1233,12 @@ func handleProjectCreate(args []string, jsonOut bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	seedLabels := !*noSeedLabels
 	if err := c.Call(ctx, proto.MethodProjectCreate, proto.ProjectCreateParams{
-		Name:       *name,
-		Identifier: *identifier,
+		Name:        *name,
+		Identifier:  *identifier,
 		Description: *description,
+		SeedLabels:  &seedLabels,
 	}, &result); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)

@@ -126,3 +126,105 @@ func mustJSON(v any) json.RawMessage {
 	}
 	return b
 }
+
+func TestProjectCreate_SeedsDefaultLabels(t *testing.T) {
+	db := newTestDB(t)
+	store := NewStore()
+	rollup := NewRollupEngine(RollupConfig{MaxNestingDepth: 10})
+	w := NewWriter(db.Writer, store, rollup, make([]byte, 32))
+	w.Start()
+
+	handler := NewCoreHandler(db, store, NewSearchEngine(), w, make([]byte, 32))
+	actorID := newTestActor(t, db.Writer)
+	rc := proto.RequestContext{
+		Actor: proto.Actor{
+			ID:           actorID,
+			Capabilities: proto.DefaultAgentCapabilities(),
+		},
+	}
+
+	raw, rpcErr := handler.Handle(context.Background(), rc, proto.Request{
+		Method: proto.MethodProjectCreate,
+		Params: mustJSON(proto.ProjectCreateParams{
+			Name:       "Seeded",
+			Identifier: "SED",
+		}),
+	})
+	if rpcErr != nil {
+		t.Fatalf("create project: %v", rpcErr)
+	}
+	var project proto.Project
+	if err := json.Unmarshal(raw, &project); err != nil {
+		t.Fatal(err)
+	}
+
+	listRaw, rpcErr := handler.Handle(context.Background(), rc, proto.Request{
+		Method: proto.MethodLabelList,
+		Params: mustJSON(proto.LabelListParams{
+			ProjectID: project.ID,
+			PageRequest: proto.PageRequest{Limit: 50},
+		}),
+	})
+	if rpcErr != nil {
+		t.Fatalf("list labels: %v", rpcErr)
+	}
+	var page proto.PageResponse[proto.Label]
+	if err := json.Unmarshal(listRaw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != len(defaultProjectLabels) {
+		t.Fatalf("labels = %d, want %d", len(page.Items), len(defaultProjectLabels))
+	}
+}
+
+func TestProjectCreate_SkipSeedLabels(t *testing.T) {
+	db := newTestDB(t)
+	store := NewStore()
+	rollup := NewRollupEngine(RollupConfig{MaxNestingDepth: 10})
+	w := NewWriter(db.Writer, store, rollup, make([]byte, 32))
+	w.Start()
+
+	handler := NewCoreHandler(db, store, NewSearchEngine(), w, make([]byte, 32))
+	actorID := newTestActor(t, db.Writer)
+	rc := proto.RequestContext{
+		Actor: proto.Actor{
+			ID:           actorID,
+			Capabilities: proto.DefaultAgentCapabilities(),
+		},
+	}
+
+	seed := false
+	raw, rpcErr := handler.Handle(context.Background(), rc, proto.Request{
+		Method: proto.MethodProjectCreate,
+		Params: mustJSON(proto.ProjectCreateParams{
+			Name:       "Bare",
+			Identifier: "BAR",
+			SeedLabels: &seed,
+		}),
+	})
+	if rpcErr != nil {
+		t.Fatalf("create project: %v", rpcErr)
+	}
+	var project proto.Project
+	if err := json.Unmarshal(raw, &project); err != nil {
+		t.Fatal(err)
+	}
+
+	listRaw, rpcErr := handler.Handle(context.Background(), rc, proto.Request{
+		Method: proto.MethodLabelList,
+		Params: mustJSON(proto.LabelListParams{
+			ProjectID: project.ID,
+			PageRequest: proto.PageRequest{Limit: 50},
+		}),
+	})
+	if rpcErr != nil {
+		t.Fatalf("list labels: %v", rpcErr)
+	}
+	var page proto.PageResponse[proto.Label]
+	if err := json.Unmarshal(listRaw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 0 {
+		t.Fatalf("labels = %d, want 0", len(page.Items))
+	}
+}

@@ -133,6 +133,7 @@ The `beart` CLI is the primary interface for scripting, automation, and quick op
 # Create a project (identifier must be 2-5 chars, shown in issue keys like ENG-104)
 beart project create --name "Engineering" --identifier ENG
 beart project create --name "Infrastructure" --identifier INFRA --description "Ops work"
+beart project create --name "Minimal" --identifier MIN --no-seed-labels
 
 # List projects
 beart project list

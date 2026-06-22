@@ -335,6 +335,11 @@ func (w *Writer) execProjectCreate(tx *sql.Tx, params json.RawMessage, actorID s
 	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
 		return nil, rpcErr
 	}
+	if projectSeedLabels(p.SeedLabels) {
+		if rpcErr := w.seedDefaultLabels(tx, id, actorID); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
 	return reply(project)
 }
 
