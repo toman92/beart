@@ -347,6 +347,8 @@ pub struct Filter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iteration_id: Option<String>,
@@ -744,13 +746,19 @@ pub struct LabelUpdateParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabelAssignParams {
     pub issue_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabelUnassignParams {
     pub issue_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

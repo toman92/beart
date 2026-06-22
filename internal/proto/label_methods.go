@@ -40,3 +40,13 @@ type LabelDeleteParams struct {
 	LabelID        string `json:"label_id"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
+
+type LabelDedupeParams struct {
+	ProjectID string `json:"project_id"`
+	DryRun    bool   `json:"dry_run,omitempty"`
+}
+
+type LabelDedupeResult struct {
+	Merged int  `json:"merged"`
+	DryRun bool `json:"dry_run"`
+}

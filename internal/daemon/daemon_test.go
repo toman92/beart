@@ -566,16 +566,16 @@ func TestRunInitMigrations(t *testing.T) {
 	if err := db.Writer.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatalf("get version: %v", err)
 	}
-	if version != 1 {
-		t.Errorf("expected version 1, got %d", version)
+	if version != 3 {
+		t.Errorf("expected version 3, got %d", version)
 	}
 
 	var count int
 	if err := db.Writer.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	if count != 1 {
-		t.Errorf("expected 1 migration record, got %d", count)
+	if count != 3 {
+		t.Errorf("expected 3 migration records, got %d", count)
 	}
 
 	if err := runInitMigrations(db.Writer); err != nil {
@@ -586,8 +586,8 @@ func TestRunInitMigrations(t *testing.T) {
 	if err := db.Writer.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count2); err != nil {
 		t.Fatalf("count migrations after second run: %v", err)
 	}
-	if count2 != 1 {
-		t.Errorf("expected still 1 migration record, got %d", count2)
+	if count2 != 3 {
+		t.Errorf("expected still 3 migration records, got %d", count2)
 	}
 }
 

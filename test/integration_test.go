@@ -65,11 +65,8 @@ func setupTestDaemon(t *testing.T) *testDaemon {
 		t.Fatalf("OpenDB: %v", err)
 	}
 
-	if _, err := db.Writer.Exec(core.MigrationSQL()); err != nil {
-		t.Fatalf("exec migration: %v", err)
-	}
-	if _, err := db.Writer.Exec("PRAGMA user_version = 1"); err != nil {
-		t.Fatalf("set user_version: %v", err)
+	if err := core.RunMigrations(db.Writer); err != nil {
+		t.Fatalf("run migrations: %v", err)
 	}
 
 	tokenHash := sha256.Sum256([]byte(userToken))

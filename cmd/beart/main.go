@@ -143,6 +143,7 @@ Project CRUD:
 Label CRUD:
   label create --project <id> --name "..." [--color #hex]
   label list [--project <id>]
+  label dedupe --project <id> [--dry-run]
 
 Iteration CRUD:
   iteration create --project <id> --name "..." --start YYYY-MM-DD --end YYYY-MM-DD
@@ -748,55 +749,26 @@ func handleMigrate(args []string, jsonOut bool) {
 		}
 	}
 
-	migrations := []struct {
-		Version int
-		SQL     string
-	}{
-		{1, core.MigrationSQL()},
-	}
-
 	var currentVersion int
-	db.QueryRow("PRAGMA user_version").Scan(&currentVersion)
-
-	var applied int
-	for _, m := range migrations {
-		if m.Version <= currentVersion {
-			continue
-		}
-		checksum := sha256.Sum256([]byte(m.SQL))
-		tx, err := db.Begin()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error beginning transaction: %v\n", err)
-			os.Exit(1)
-		}
-		if _, err := tx.Exec(m.SQL); err != nil {
-			tx.Rollback()
-			fmt.Fprintf(os.Stderr, "error applying migration %d: %v\n", m.Version, err)
-			os.Exit(1)
-		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.Version)); err != nil {
-			tx.Rollback()
-			fmt.Fprintf(os.Stderr, "error setting user_version: %v\n", err)
-			os.Exit(1)
-		}
-		now := core.NowMS()
-		if _, err := tx.Exec(
-			"INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?, ?, ?)",
-			m.Version, now, hex.EncodeToString(checksum[:]),
-		); err != nil {
-			tx.Rollback()
-			fmt.Fprintf(os.Stderr, "error recording migration: %v\n", err)
-			os.Exit(1)
-		}
-		if err := tx.Commit(); err != nil {
-			fmt.Fprintf(os.Stderr, "error committing migration: %v\n", err)
-			os.Exit(1)
-		}
-		applied++
+	if err := db.QueryRow("PRAGMA user_version").Scan(&currentVersion); err != nil {
+		fmt.Fprintf(os.Stderr, "error reading user_version: %v\n", err)
+		os.Exit(1)
 	}
+
+	if err := core.RunMigrations(db); err != nil {
+		fmt.Fprintf(os.Stderr, "error applying migrations: %v\n", err)
+		os.Exit(1)
+	}
+
+	var newVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&newVersion); err != nil {
+		fmt.Fprintf(os.Stderr, "error reading user_version: %v\n", err)
+		os.Exit(1)
+	}
+	applied := newVersion - currentVersion
 
 	if jsonOut {
-		printJSON(map[string]int{"applied": applied, "current_version": currentVersion + applied})
+		printJSON(map[string]int{"applied": applied, "current_version": newVersion})
 		return
 	}
 	if applied == 0 {
@@ -1395,7 +1367,7 @@ func handleProjectDelete(args []string, jsonOut bool) {
 
 func handleLabel(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart label create|list")
+		fmt.Fprintln(os.Stderr, "usage: beart label create|list|dedupe")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -1403,6 +1375,8 @@ func handleLabel(args []string, jsonOut bool) {
 		handleLabelCreate(args[1:], jsonOut)
 	case "list":
 		handleLabelList(args[1:], jsonOut)
+	case "dedupe":
+		handleLabelDedupe(args[1:], jsonOut)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown label subcommand: %s\n", args[0])
 		os.Exit(2)
@@ -1486,6 +1460,48 @@ func handleLabelList(args []string, jsonOut bool) {
 			return []string{l.ID, l.Name, l.Color}
 		}),
 	)
+}
+
+func handleLabelDedupe(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("label dedupe", flag.ContinueOnError)
+	projectID := fs.String("project", "", "project ID or identifier (required)")
+	dryRun := fs.Bool("dry-run", false, "report duplicates without merging")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *projectID == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart label dedupe --project <id> [--dry-run]")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.LabelDedupeResult
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodLabelDedupe, proto.LabelDedupeParams{
+		ProjectID: *projectID,
+		DryRun:    *dryRun,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	if result.DryRun {
+		fmt.Printf("Would merge %d duplicate label(s)\n", result.Merged)
+		return
+	}
+	fmt.Printf("Merged %d duplicate label(s)\n", result.Merged)
 }
 
 func handleIteration(args []string, jsonOut bool) {

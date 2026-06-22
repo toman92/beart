@@ -61,7 +61,7 @@ func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req p
 	case proto.MethodProjectCreate, proto.MethodProjectUpdate, proto.MethodProjectDelete, proto.MethodProjectRestore,
 		proto.MethodIterationCreate, proto.MethodIterationUpdate, proto.MethodIterationDelete,
 		proto.MethodLabelCreate, proto.MethodLabelUpdate, proto.MethodLabelDelete,
-		proto.MethodLabelAssign, proto.MethodLabelUnassign,
+		proto.MethodLabelAssign, proto.MethodLabelUnassign, proto.MethodLabelDedupe,
 		proto.MethodIssueCreate, proto.MethodIssueUpdate, proto.MethodIssueUpdateState,
 		proto.MethodIssueDelete, proto.MethodIssueRestore, proto.MethodIssueReparent,
 		proto.MethodIssueSetAssignee, proto.MethodIssueSetPriority, proto.MethodIssueSetDue,

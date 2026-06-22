@@ -40,8 +40,8 @@ func newBenchFixture(b *testing.B, seed int64) *benchFixture {
 		b.Fatalf("loadMigrations: %v", err)
 	}
 	for _, m := range migrations {
-		if _, err := db.Writer.Exec(m.SQL); err != nil {
-			b.Fatalf("exec migration %d: %v", m.Version, err)
+		if err := applyMigrationFromDir(db.Writer, m); err != nil {
+			b.Fatalf("apply migration %d: %v", m.Version, err)
 		}
 		if _, err := db.Writer.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.Version)); err != nil {
 			b.Fatalf("set version: %v", err)

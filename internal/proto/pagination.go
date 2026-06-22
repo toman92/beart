@@ -13,6 +13,7 @@ type Filter struct {
 	State       string `json:"state,omitempty"`
 	AssigneeID  string `json:"assignee_id,omitempty"`
 	LabelID     string `json:"label_id,omitempty"`
+	LabelKey    string `json:"label_key,omitempty"` // lower(trim(name)); cross-project when project_id unset
 	Priority    string `json:"priority,omitempty"`
 	IterationID string `json:"iteration_id,omitempty"`
 	ParentID    string `json:"parent_id,omitempty"`
