@@ -22,6 +22,9 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     match app.view {
         View::Board => {
             views::render_board_view(frame, main_area, app);
+            if app.board_detail_open {
+                render_detail_overlay(frame, main_area, app);
+            }
         }
         View::Activity => {
             let main_chunks = Layout::default()
@@ -44,6 +47,9 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     }
     if app.help_open {
         render_help_overlay(frame, area, app);
+    }
+    if app.modal.is_open() {
+        render_modal(frame, area, app);
     }
     if let Some(ref err) = app.error_message {
         render_error_overlay(frame, area, err);
@@ -156,9 +162,14 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
     let view_name = app.view_list_title();
 
     let title = if app.loading {
-        format!(" {} (loading...)", view_name)
+        format!(" {} (loading...) · {}", view_name, app.format_sort_label())
     } else {
-        format!(" {} ({})", view_name, app.issues.len())
+        format!(
+            " {} ({}) · {}",
+            view_name,
+            app.issues.len(),
+            app.format_sort_label()
+        )
     };
 
     let inner_width = area.width.saturating_sub(2) as usize;
@@ -251,7 +262,7 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_stateful_widget(list, area, &mut app.issue_list_state);
 }
 
-fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
+fn render_detail(frame: &mut Frame, area: Rect, app: &mut App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(if app.focus == FocusPane::Detail {
@@ -259,186 +270,23 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
         } else {
             Style::default().fg(Color::DarkGray)
         })
-        .title(" Detail ");
+        .title(detail_pane_title(app));
 
-    if let Some(ref detail) = app.detail_issue {
-        let issue = &detail.issue;
-        let refs = &detail.refs;
-
-        let mut lines: Vec<Line> = Vec::new();
-
-        lines.push(Line::from(vec![
-            Span::styled(&issue.issue_key, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-            Span::raw(" "),
-            Span::styled(
-                &issue.title,
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-        ]));
-        lines.push(Line::from(""));
-
-        let state_style = Style::default().fg(state_color(&issue.state));
-        lines.push(Line::from(vec![
-            Span::styled("state: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(&issue.state, state_style),
-            Span::raw("  "),
-            Span::styled("priority: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(
-                &issue.priority,
-                Style::default().fg(priority_color(&issue.priority)),
-            ),
-        ]));
-
-        if let Some(ref assignee) = issue.assignee_id {
-            lines.push(Line::from(vec![
-                Span::styled("assignee: ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
-                    format!("@{}", app.actor_display_name(assignee)),
-                    Style::default().fg(Color::Yellow),
-                ),
-            ]));
-        }
-
-        if let Some(ref due) = issue.due_date {
-            lines.push(Line::from(vec![
-                Span::styled("due: ", Style::default().fg(Color::DarkGray)),
-                Span::styled(due, Style::default().fg(Color::LightRed)),
-            ]));
-        }
-
-        if !refs.labels.is_empty() {
-            let label_spans: Vec<Span> = refs
-                .labels
-                .iter()
-                .flat_map(|l| {
-                    vec![
-                        Span::styled(
-                            format!(" {} ", l.name),
-                            Style::default()
-                                .bg(label_color(&l.color))
-                                .fg(Color::Black),
-                        ),
-                        Span::raw(" "),
-                    ]
-                })
-                .collect();
-            lines.push(Line::from(vec![
-                Span::styled("labels: ", Style::default().fg(Color::DarkGray)),
-            ]));
-            lines.push(Line::from(label_spans));
-        }
-
-        if !issue.description.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(
-                "── description ──",
-                Style::default().fg(Color::DarkGray),
-            )]));
-            lines.push(Line::from(""));
-            let desc_lines = render_markdown(&issue.description);
-            lines.extend(desc_lines);
-        }
-
-        if refs.child_count > 0 {
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(
-                format!("── sub-tasks ({}) ──", refs.child_count),
-                Style::default().fg(Color::DarkGray),
-            )]));
-            for child in &refs.children {
-                let c_glyph = state_glyph(&child.state);
-                lines.push(Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled(
-                        format!("{} {}", c_glyph, child.issue_key),
-                        Style::default().fg(Color::Cyan),
-                    ),
-                    Span::raw(format!(" {}", &child.title)),
-                ]));
-            }
-        }
-
-        if !refs.blocked_by.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(
-                "── blocked by ──",
-                Style::default().fg(Color::Red),
-            )]));
-            for b in &refs.blocked_by {
-                lines.push(Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled(
-                        &b.issue_key,
-                        Style::default().fg(Color::Cyan),
-                    ),
-                    Span::raw(format!(" {}", &b.title)),
-                ]));
-            }
-        }
-
-        if !refs.blocking.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(
-                "── blocking ──",
-                Style::default().fg(Color::Yellow),
-            )]));
-            for b in &refs.blocking {
-                lines.push(Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled(
-                        &b.issue_key,
-                        Style::default().fg(Color::Cyan),
-                    ),
-                    Span::raw(format!(" {}", &b.title)),
-                ]));
-            }
-        }
-
-        if !app.detail_activities.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(
-                "── activity ──",
-                Style::default().fg(Color::DarkGray),
-            )]));
-            for activity in app.detail_activities.iter().take(8) {
-                let line = format!(
-                    " {} {} → {}  {}",
-                    activity.event_type,
-                    activity.old_value.as_deref().unwrap_or(""),
-                    activity.new_value.as_deref().unwrap_or(""),
-                    &activity.created_at[..19],
-                );
-                lines.push(Line::from(Span::raw(format!("  {}", line.trim()))));
-            }
-        }
-
-        if !app.detail_comments.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(
-                "── comments ──",
-                Style::default().fg(Color::DarkGray),
-            )]));
-            for comment in app.detail_comments.iter().take(5) {
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("  @{}", app.actor_display_name(&comment.author_id)),
-                        Style::default().fg(Color::Yellow),
-                    ),
-                    Span::styled(
-                        format!("  {}", &comment.created_at[..19]),
-                        Style::default().fg(Color::DarkGray),
-                    ),
-                ]));
-                for cl in render_markdown(&comment.body) {
-                    lines.push(Line::from(Span::raw(format!("  {}", cl))));
-                }
-                lines.push(Line::from(""));
-            }
-        }
-
+    let lines = build_detail_lines(&*app);
+    if let Some(lines) = lines {
         let inner = block.inner(area);
         let avail_height = inner.height.saturating_sub(2) as usize;
-        let visible_lines: Vec<Line> = lines.into_iter().take(avail_height).collect();
+        let total = lines.len();
+        app.detail_visible_lines = avail_height;
+        app.detail_total_lines = total;
+        let scroll = app.detail_scroll.min(total.saturating_sub(avail_height));
+        app.detail_scroll = scroll;
+
+        let visible_lines: Vec<Line> = lines
+            .into_iter()
+            .skip(scroll)
+            .take(avail_height)
+            .collect();
 
         let paragraph = Paragraph::new(visible_lines)
             .block(block)
@@ -451,7 +299,219 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
         .block(block)
         .style(Style::default().fg(Color::DarkGray));
         frame.render_widget(paragraph, area);
+        app.detail_total_lines = 0;
+        app.detail_visible_lines = 0;
     }
+}
+
+fn detail_pane_title(app: &App) -> String {
+    let mut title = " Detail ".to_string();
+    if app.detail_total_lines > app.detail_visible_lines && app.detail_visible_lines > 0 {
+        title.push_str(&format!(
+            "({}/{}) ",
+            app.detail_scroll + 1,
+            app.detail_scroll_max() + 1
+        ));
+    }
+    title
+}
+
+fn build_detail_lines(app: &App) -> Option<Vec<Line<'static>>> {
+    let detail = app.detail_issue.as_ref()?;
+    let issue = &detail.issue;
+    let refs = &detail.refs;
+
+    let mut lines: Vec<Line> = Vec::new();
+
+    lines.push(Line::from(vec![
+        Span::styled(
+            issue.issue_key.clone(),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            issue.title.clone(),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    lines.push(Line::from(""));
+
+    let state_style = Style::default().fg(state_color(&issue.state));
+    lines.push(Line::from(vec![
+        Span::styled("state: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(issue.state.clone(), state_style),
+        Span::raw("  "),
+        Span::styled("priority: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            issue.priority.clone(),
+            Style::default().fg(priority_color(&issue.priority)),
+        ),
+    ]));
+
+    if let Some(ref assignee) = issue.assignee_id {
+        lines.push(Line::from(vec![
+            Span::styled("assignee: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                format!("@{}", app.actor_display_name(assignee)),
+                Style::default().fg(Color::Yellow),
+            ),
+        ]));
+    }
+
+    if let Some(ref due) = issue.due_date {
+        lines.push(Line::from(vec![
+            Span::styled("due: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(due.clone(), Style::default().fg(Color::LightRed)),
+        ]));
+    }
+
+    if !refs.labels.is_empty() {
+        let label_spans: Vec<Span> = refs
+            .labels
+            .iter()
+            .flat_map(|l| {
+                vec![
+                    Span::styled(
+                        format!(" {} ", l.name),
+                        Style::default()
+                            .bg(label_color(&l.color))
+                            .fg(Color::Black),
+                    ),
+                    Span::raw(" "),
+                ]
+            })
+            .collect();
+        lines.push(Line::from(vec![
+            Span::styled("labels: ", Style::default().fg(Color::DarkGray)),
+        ]));
+        lines.push(Line::from(label_spans));
+    }
+
+    if !issue.description.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            "── description ──",
+            Style::default().fg(Color::DarkGray),
+        )]));
+        lines.push(Line::from(""));
+        lines.extend(own_markdown_lines(&issue.description));
+    }
+
+    if refs.child_count > 0 {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            format!("── sub-tasks ({}) ──", refs.child_count),
+            Style::default().fg(Color::DarkGray),
+        )]));
+        for child in &refs.children {
+            let c_glyph = state_glyph(&child.state);
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    format!("{} {}", c_glyph, child.issue_key),
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::raw(format!(" {}", child.title)),
+            ]));
+        }
+    }
+
+    if !refs.blocked_by.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            "── blocked by ──",
+            Style::default().fg(Color::Red),
+        )]));
+        for b in &refs.blocked_by {
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(b.issue_key.clone(), Style::default().fg(Color::Cyan)),
+                Span::raw(format!(" {}", b.title)),
+            ]));
+        }
+    }
+
+    if !refs.blocking.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            "── blocking ──",
+            Style::default().fg(Color::Yellow),
+        )]));
+        for b in &refs.blocking {
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(b.issue_key.clone(), Style::default().fg(Color::Cyan)),
+                Span::raw(format!(" {}", b.title)),
+            ]));
+        }
+    }
+
+    if !app.detail_activities.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            "── activity ──",
+            Style::default().fg(Color::DarkGray),
+        )]));
+        for activity in &app.detail_activities {
+            let line = format!(
+                " {} {} → {}  {}",
+                activity.event_type,
+                activity.old_value.as_deref().unwrap_or(""),
+                activity.new_value.as_deref().unwrap_or(""),
+                &activity.created_at[..19.min(activity.created_at.len())],
+            );
+            lines.push(Line::from(Span::raw(format!("  {}", line.trim()))));
+        }
+    }
+
+    if !app.detail_comments.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            "── comments ──",
+            Style::default().fg(Color::DarkGray),
+        )]));
+        for comment in &app.detail_comments {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("  @{}", app.actor_display_name(&comment.author_id)),
+                    Style::default().fg(Color::Yellow),
+                ),
+                Span::styled(
+                    format!("  {}", &comment.created_at[..19.min(comment.created_at.len())]),
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]));
+            for cl in own_markdown_lines(&comment.body) {
+                lines.push(Line::from(Span::raw(format!("  {}", cl))));
+            }
+            lines.push(Line::from(""));
+        }
+    }
+
+    Some(lines)
+}
+
+fn render_detail_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
+    let popup_width = area.width.saturating_sub(4).max(40);
+    let popup_height = area.height.saturating_sub(4).max(10);
+    let popup_x = (area.width.saturating_sub(popup_width)) / 2;
+    let popup_y = (area.height.saturating_sub(popup_height)) / 2;
+
+    let popup_area = Rect {
+        x: popup_x,
+        y: popup_y,
+        width: popup_width,
+        height: popup_height,
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let saved_focus = app.focus;
+    app.focus = FocusPane::Detail;
+    render_detail(frame, popup_area, app);
+    app.focus = saved_focus;
 }
 
 fn label_color(color: &str) -> Color {
@@ -485,7 +545,14 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
     if let Some(filter) = app.format_active_filters() {
         status_text = format!(" {} · {}", filter, status_text);
     }
-    status_text.push_str(" | [n]ew [s]tate [/]search [r]efresh [q]uit");
+    if app.view != View::Board && app.view != View::Activity {
+        status_text.push_str(&format!(" · {}", app.format_sort_label()));
+    }
+    if app.view == View::Board {
+        status_text.push_str(" | h/l column · {/} move issue · s/S state · j/k scroll");
+    } else {
+        status_text.push_str(" | [n]ew [s]tate [a]ssign [l]abel [p]riority [d]ue [c]omment [x]del [/]search [r]efresh [q]uit");
+    }
 
     if let Some((ref msg, _when)) = app.status_message {
         status_text = format!(" {} | {}", msg, status_text);
@@ -706,7 +773,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
     }
     vec![
         section("Navigation"),
-        item("j/k  ↑/↓", "Move selection (issue list or sidebar)"),
+        item("j/k  ↑/↓", "Move selection · scroll detail pane when focused"),
         item("h/l  ←/→", "Move focus between panes"),
         item("Tab", "Cycle focus: sidebar → list → detail"),
         item("Enter", "Sidebar: apply filter · List: show issue detail"),
@@ -734,7 +801,23 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         Line::from(""),
         section("Issue list actions"),
         item("s / S", "Cycle issue state forward / backward"),
+        item("a", "Cycle assignee (unassigned → me)"),
+        item("l", "Toggle label on issue (cycles project labels)"),
+        item("p", "Cycle priority"),
+        item("d", "Set due date (modal)"),
+        item("c", "Add comment (modal)"),
+        item("x", "Delete issue (confirm)"),
+        item("o u/c/p/d/k", "Sort by updated/created/priority/due/key"),
+        item("O", "Toggle sort asc/desc"),
         item("n", "Create issue (opens CLI hint)"),
+        Line::from(""),
+        section("Board view (g b)"),
+        item("h/l  ←/→", "Focus previous / next column"),
+        item("{ / }  [ / ]", "Move selected issue to prev / next column"),
+        item("j/k", "Scroll within focused column"),
+        item("s / S", "Cycle state (done reopens via todo, not backlog)"),
+        item("> / <", "Cycle state backward / forward"),
+        item("Enter", "Open issue detail overlay (Esc to close)"),
         Line::from(""),
         section("Other"),
         item("r", "Refresh data from daemon"),
@@ -742,6 +825,53 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("?", "Toggle this help"),
         item("q", "Quit"),
     ]
+}
+
+fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
+    use crate::app::{ConfirmModal, Modal, TextInputModal};
+
+    let (title, body_lines): (String, Vec<Line>) = match &app.modal {
+        Modal::TextInput(TextInputModal {
+            title,
+            input,
+            kind: _,
+            ..
+        }) => {
+            let line = Line::from(vec![
+                Span::styled("> ", Style::default().fg(Color::Cyan)),
+                Span::raw(input.clone()),
+            ]);
+            (title.clone(), vec![line])
+        }
+        Modal::Confirm(ConfirmModal { title, message }) => {
+            (title.clone(), vec![Line::from(message.clone())])
+        }
+        Modal::None => return,
+    };
+
+    let popup_width = title.len().max(40).min(area.width.saturating_sub(4) as usize) as u16;
+    let popup_height = 7u16.min(area.height.saturating_sub(2));
+    let popup_x = (area.width.saturating_sub(popup_width)) / 2;
+    let popup_y = area.height / 2;
+
+    let popup_area = Rect {
+        x: popup_x,
+        y: popup_y,
+        width: popup_width,
+        height: popup_height,
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {title} "))
+        .style(Style::default().fg(Color::Yellow).bg(Color::Black));
+
+    let paragraph = Paragraph::new(body_lines)
+        .block(block)
+        .wrap(Wrap { trim: false });
+    frame.render_widget(paragraph, popup_area);
 }
 
 fn render_error_overlay(frame: &mut Frame, area: Rect, msg: &str) {
@@ -771,6 +901,13 @@ fn render_error_overlay(frame: &mut Frame, area: Rect, msg: &str) {
     .block(block);
 
     frame.render_widget(paragraph, popup_area);
+}
+
+fn own_markdown_lines(text: &str) -> Vec<Line<'static>> {
+    render_markdown(text)
+        .into_iter()
+        .map(|l| Line::from(l.to_string()))
+        .collect()
 }
 
 pub fn render_markdown<'a>(text: &'a str) -> Vec<Line<'a>> {

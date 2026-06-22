@@ -1,28 +1,16 @@
-use crate::app::{App, FocusPane};
-use crate::proto;
+use crate::app::{App, FocusPane, BOARD_COLUMN_COUNT};
 use crate::ui;
 use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
 
 pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &mut App) {
-    let states = [
-        proto::STATE_BACKLOG,
-        proto::STATE_TODO,
-        proto::STATE_IN_PROGRESS,
-        proto::STATE_REVIEW,
-        proto::STATE_DONE,
-    ];
+    let states = App::board_states();
 
-    let col_widths: [Constraint; 5] = [
-        Constraint::Ratio(1, 5),
-        Constraint::Ratio(1, 5),
-        Constraint::Ratio(1, 5),
-        Constraint::Ratio(1, 5),
-        Constraint::Ratio(1, 5),
-    ];
+    let col_widths: [Constraint; BOARD_COLUMN_COUNT] =
+        [Constraint::Ratio(1, 5); BOARD_COLUMN_COUNT];
 
     let columns = Layout::default()
         .direction(Direction::Horizontal)
@@ -30,25 +18,40 @@ pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &m
         .split(area);
 
     for (i, state) in states.iter().enumerate() {
-        let col_issues: Vec<&proto::Issue> = app
-            .issues
-            .iter()
-            .filter(|issue| issue.state.as_str() == *state)
-            .collect();
+        let indices = app.board_issue_indices(i);
+        let focused = app.focus == FocusPane::Board && app.board_column == i;
 
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_style(if focused {
+                Style::default().fg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            })
             .title(format!(
-                " {} ({})",
+                " {} ({}){}",
                 ui::state_glyph(state),
-                col_issues.len()
+                indices.len(),
+                if focused { " ◀" } else { "" }
             ));
 
         let inner_width = columns[i].width.saturating_sub(2) as usize;
 
-        let list_items: Vec<ListItem> = col_issues
+        if indices.is_empty() {
+            let paragraph = Paragraph::new(Line::from(Span::styled(
+                " (empty)",
+                Style::default().fg(Color::DarkGray),
+            )))
+            .block(block);
+            frame.render_widget(paragraph, columns[i]);
+            continue;
+        }
+
+        let list_items: Vec<ListItem> = indices
             .iter()
-            .map(|issue| {
+            .enumerate()
+            .map(|(row, &global_idx)| {
+                let issue = &app.issues[global_idx];
                 let p_glyph = ui::priority_glyph(&issue.priority);
                 let key = format!("{} {} ", issue.issue_key, p_glyph);
                 let prefix_cols = key.chars().count();
@@ -56,6 +59,7 @@ pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &m
                 let title_lines = ui::wrap_text(&issue.title, title_width);
                 let indent = " ".repeat(prefix_cols);
 
+                let selected = focused && app.board_selected[i] == row;
                 let mut lines: Vec<Line> = Vec::with_capacity(title_lines.len());
                 for (ti, part) in title_lines.iter().enumerate() {
                     if ti == 0 {
@@ -67,12 +71,20 @@ pub fn render_board_view(frame: &mut Frame, area: ratatui::layout::Rect, app: &m
                         lines.push(Line::from(format!("{indent}{part}")));
                     }
                 }
-                ListItem::new(Text::from(lines))
+                let style = if selected {
+                    Style::default()
+                        .bg(Color::DarkGray)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                ListItem::new(Text::from(lines)).style(style)
             })
             .collect();
 
+        app.board_list_states[i].select(Some(app.board_selected[i]));
         let list = List::new(list_items).block(block);
-        frame.render_widget(list, columns[i]);
+        frame.render_stateful_widget(list, columns[i], &mut app.board_list_states[i]);
     }
 }
 

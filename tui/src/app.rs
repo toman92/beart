@@ -23,8 +23,44 @@ pub enum View {
 pub enum FocusPane {
     Sidebar,
     IssueList,
+    Board,
     Detail,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextInputKind {
+    DueDate,
+    Comment,
+}
+
+#[derive(Debug, Clone)]
+pub struct TextInputModal {
+    pub title: String,
+    pub input: String,
+    pub cursor: usize,
+    pub kind: TextInputKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConfirmModal {
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum Modal {
+    None,
+    TextInput(TextInputModal),
+    Confirm(ConfirmModal),
+}
+
+impl Modal {
+    pub fn is_open(&self) -> bool {
+        !matches!(self, Modal::None)
+    }
+}
+
+pub const BOARD_COLUMN_COUNT: usize = 5;
 
 #[derive(Debug, Clone)]
 pub struct NotificationToast {
@@ -121,6 +157,25 @@ pub struct App {
     pub notifications: Vec<NotificationToast>,
     pub status_message: Option<(String, Instant)>,
     pub search_query: String,
+
+    pub board_column: usize,
+    pub board_selected: [usize; BOARD_COLUMN_COUNT],
+    pub board_list_states: [ListState; BOARD_COLUMN_COUNT],
+    pub board_detail_open: bool,
+
+    pub detail_scroll: usize,
+    pub detail_total_lines: usize,
+    pub detail_visible_lines: usize,
+
+    pub label_cycle_idx: usize,
+
+    /// Mirrors daemon `[policy] forbid_done_to_backlog` (default true).
+    pub forbid_done_to_backlog: bool,
+
+    pub issue_sort: String,
+    pub issue_sort_desc: bool,
+
+    pub modal: Modal,
 
     pub last_refresh: Instant,
     pub loading: bool,
@@ -288,6 +343,24 @@ impl App {
             status_message: None,
             search_query: String::new(),
 
+            board_column: 0,
+            board_selected: [0; BOARD_COLUMN_COUNT],
+            board_list_states: std::array::from_fn(|_| ListState::default()),
+            board_detail_open: false,
+
+            detail_scroll: 0,
+            detail_total_lines: 0,
+            detail_visible_lines: 0,
+
+            label_cycle_idx: 0,
+
+            forbid_done_to_backlog: true,
+
+            issue_sort: "created_at".into(),
+            issue_sort_desc: true,
+
+            modal: Modal::None,
+
             last_refresh: Instant::now(),
             loading: false,
             error_message: None,
@@ -309,8 +382,12 @@ impl App {
             page: proto::PageRequest {
                 limit: 100,
                 cursor: None,
-                sort: Some("created_at".into()),
-                order: Some("desc".into()),
+                sort: Some(self.issue_sort.clone()),
+                order: Some(if self.issue_sort_desc {
+                    "desc".into()
+                } else {
+                    "asc".into()
+                }),
                 filter,
             },
         };
@@ -476,6 +553,545 @@ impl App {
             .saturating_add(1)
             .min(self.detail_activities.len().saturating_sub(1));
         self.activity_list_state.select(Some(self.activity_selected));
+    }
+
+    pub fn board_states() -> [&'static str; BOARD_COLUMN_COUNT] {
+        [
+            proto::STATE_BACKLOG,
+            proto::STATE_TODO,
+            proto::STATE_IN_PROGRESS,
+            proto::STATE_REVIEW,
+            proto::STATE_DONE,
+        ]
+    }
+
+    pub fn board_state_for_column(col: usize) -> &'static str {
+        Self::board_states()[col.min(BOARD_COLUMN_COUNT - 1)]
+    }
+
+    pub fn board_issue_indices(&self, col: usize) -> Vec<usize> {
+        let state = Self::board_state_for_column(col);
+        self.issues
+            .iter()
+            .enumerate()
+            .filter(|(_, issue)| issue.state == state)
+            .map(|(idx, _)| idx)
+            .collect()
+    }
+
+    pub fn board_col_count(&self, col: usize) -> usize {
+        self.board_issue_indices(col).len()
+    }
+
+    pub fn board_issue_at(&self, col: usize, row: usize) -> Option<&proto::Issue> {
+        self.board_issue_indices(col)
+            .get(row)
+            .map(|&idx| &self.issues[idx])
+    }
+
+    pub fn enter_board_view(&mut self) {
+        self.view = View::Board;
+        self.focus = FocusPane::Board;
+        self.board_detail_open = false;
+        self.set_status("Board — h/l column · {/} move issue · j/k scroll · s state · Enter detail".into());
+        self.apply_filter_and_refetch();
+        self.sync_board_selection();
+    }
+
+    pub fn sync_board_selection(&mut self) {
+        for col in 0..BOARD_COLUMN_COUNT {
+            let count = self.board_col_count(col);
+            if count > 0 {
+                self.board_column = col;
+                let row = self.board_selected[col].min(count - 1);
+                self.board_selected[col] = row;
+                self.select_board_issue(col, row);
+                return;
+            }
+        }
+        self.board_column = 0;
+        self.board_selected[0] = 0;
+    }
+
+    pub fn select_board_issue(&mut self, col: usize, row: usize) {
+        if let Some(issue) = self.board_issue_at(col, row) {
+            if let Some(global_idx) = self.issues.iter().position(|i| i.id == issue.id) {
+                self.board_column = col;
+                self.board_selected[col] = row;
+                self.board_list_states[col].select(Some(row));
+                self.select_issue(global_idx);
+            }
+        }
+    }
+
+    pub fn board_scroll_down(&mut self) {
+        let col = self.board_column;
+        let count = self.board_col_count(col);
+        if count == 0 {
+            return;
+        }
+        let next = self.board_selected[col].saturating_add(1).min(count - 1);
+        self.select_board_issue(col, next);
+    }
+
+    pub fn board_scroll_up(&mut self) {
+        let col = self.board_column;
+        if self.board_col_count(col) == 0 {
+            return;
+        }
+        let next = self.board_selected[col].saturating_sub(1);
+        self.select_board_issue(col, next);
+    }
+
+    pub fn board_shift_column(&mut self, delta: i32) {
+        let new_col = (self.board_column as i32 + delta)
+            .clamp(0, BOARD_COLUMN_COUNT as i32 - 1) as usize;
+        if new_col == self.board_column {
+            return;
+        }
+        self.board_column = new_col;
+        let state_name = Self::board_state_for_column(new_col);
+        let count = self.board_col_count(new_col);
+        if count > 0 {
+            let row = self
+                .board_selected[new_col]
+                .min(count.saturating_sub(1));
+            self.select_board_issue(new_col, row);
+            self.set_status(format!("Column: {state_name} ({count} issues)"));
+        } else {
+            self.board_list_states[new_col].select(None);
+            self.set_status(format!("Column: {state_name} (empty)"));
+        }
+    }
+
+    fn clamp_board_selection_after_change(&mut self, col: usize) {
+        let count = self.board_col_count(col);
+        if count == 0 {
+            self.board_selected[col] = 0;
+            self.sync_board_selection();
+        } else if self.board_selected[col] >= count {
+            self.board_selected[col] = count - 1;
+            self.select_board_issue(col, self.board_selected[col]);
+        } else {
+            self.select_board_issue(col, self.board_selected[col]);
+        }
+    }
+
+    pub fn move_board_issue_column(&mut self, delta: i32) {
+        let col = self.board_column;
+        let row = self.board_selected[col];
+        let Some(issue) = self.board_issue_at(col, row).cloned() else {
+            return;
+        };
+        let new_col = (col as i32 + delta).clamp(0, BOARD_COLUMN_COUNT as i32 - 1) as usize;
+        if new_col == col {
+            return;
+        }
+        let new_state = Self::board_state_for_column(new_col);
+        self.update_issue_state(&issue, new_state);
+        self.clamp_board_selection_after_change(col);
+    }
+
+    pub fn cycle_selected_issue_state(&mut self, reverse: bool) {
+        let Some(issue) = self.issues.get(self.selected_issue_idx).cloned() else {
+            return;
+        };
+        let next = next_issue_state(&issue.state, reverse, self.forbid_done_to_backlog);
+        self.update_issue_state(&issue, next);
+        if self.view == View::Board {
+            self.clamp_board_selection_after_change(self.board_column);
+        }
+    }
+
+    pub fn update_issue_state(&mut self, issue: &proto::Issue, new_state: &str) {
+        if self.connection_lost && !self.try_reconnect_quiet() {
+            return;
+        }
+        let params = proto::IssueUpdateStateParams {
+            issue_id: issue.id.clone(),
+            state: new_state.to_string(),
+            expected_version: issue.version,
+            idempotency_key: None,
+        };
+        match serde_json::to_value(params) {
+            Ok(params_value) => match self
+                .client
+                .call(proto::METHOD_ISSUE_UPDATE_STATE, Some(params_value))
+            {
+                Ok(resp) => {
+                    if let Some(err) = resp.error {
+                        let msg = format_state_update_error(&err, issue, new_state);
+                        self.set_status(msg);
+                    } else {
+                        self.set_status(format!("{} → {}", issue.issue_key, new_state));
+                        if let Err(e) = self.fetch_all_issues() {
+                            self.handle_client_error("refresh issues", e);
+                        } else if let Err(e) = self.load_issue_detail(&issue.id) {
+                            self.handle_client_error("refresh issue detail", e);
+                        }
+                    }
+                }
+                Err(e) => self.handle_client_error("update issue state", e),
+            },
+            Err(e) => self.set_status(format!("Serialization error: {e}")),
+        }
+    }
+
+    pub fn selected_issue(&self) -> Option<&proto::Issue> {
+        self.issues.get(self.selected_issue_idx)
+    }
+
+    pub fn refresh_selected_issue(&mut self) {
+        let Some(issue_id) = self.selected_issue().map(|i| i.id.clone()) else {
+            return;
+        };
+        if let Err(e) = self.fetch_all_issues() {
+            self.handle_client_error("refresh issues", e);
+            return;
+        }
+        if let Some(idx) = self.issues.iter().position(|i| i.id == issue_id) {
+            self.selected_issue_idx = idx;
+        }
+        if let Err(e) = self.load_issue_detail(&issue_id) {
+            self.handle_client_error("refresh issue detail", e);
+        }
+    }
+
+    pub fn format_sort_label(&self) -> String {
+        let dir = if self.issue_sort_desc { "desc" } else { "asc" };
+        format!("sort: {} {dir}", self.issue_sort)
+    }
+
+    pub fn set_issue_sort_field(&mut self, field: &str) {
+        self.issue_sort = field.to_string();
+        self.set_status(format!("Sort: {} {}", field, if self.issue_sort_desc { "desc" } else { "asc" }));
+        self.apply_filter_and_refetch();
+    }
+
+    pub fn toggle_issue_sort_order(&mut self) {
+        self.issue_sort_desc = !self.issue_sort_desc;
+        self.set_status(format!(
+            "Sort: {} {}",
+            self.issue_sort,
+            if self.issue_sort_desc { "desc" } else { "asc" }
+        ));
+        self.apply_filter_and_refetch();
+    }
+
+    pub fn cycle_issue_priority(&mut self) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.set_status("Select an issue first".into());
+            return;
+        };
+        const PRIORITIES: &[&str] = &[
+            proto::PRIORITY_URGENT,
+            proto::PRIORITY_HIGH,
+            proto::PRIORITY_MEDIUM,
+            proto::PRIORITY_LOW,
+            proto::PRIORITY_NONE,
+        ];
+        let next = PRIORITIES
+            .iter()
+            .position(|p| *p == issue.priority.as_str())
+            .map(|i| (i + 1) % PRIORITIES.len())
+            .unwrap_or(0);
+        let priority = PRIORITIES[next];
+        let params = proto::IssueSetPriorityParams {
+            issue_id: issue.id.clone(),
+            priority: priority.to_string(),
+            expected_version: issue.version,
+            idempotency_key: None,
+        };
+        self.rpc_mutate(
+            proto::METHOD_ISSUE_SET_PRIORITY,
+            "set priority",
+            params,
+            |app| app.refresh_selected_issue(),
+        );
+    }
+
+    pub fn cycle_issue_assignee(&mut self) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.set_status("Select an issue first".into());
+            return;
+        };
+        let me = self.client.actor.id.clone();
+        let next = match issue.assignee_id.as_deref() {
+            None => Some(me),
+            Some(current) if current == me => None,
+            Some(_) => Some(me),
+        };
+        let params = proto::IssueSetAssigneeParams {
+            issue_id: issue.id.clone(),
+            actor_id: next.clone(),
+            idempotency_key: None,
+        };
+        let label = next
+            .as_ref()
+            .map(|id| format!("@{}", self.actor_display_name(id)))
+            .unwrap_or_else(|| "unassigned".into());
+        self.rpc_mutate_with_status(
+            proto::METHOD_ISSUE_SET_ASSIGNEE,
+            "set assignee",
+            params,
+            format!("{} assignee → {label}", issue.issue_key),
+            |app| app.refresh_selected_issue(),
+        );
+    }
+
+    pub fn cycle_issue_label(&mut self) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.set_status("Select an issue first".into());
+            return;
+        };
+        if self.labels.is_empty() {
+            self.set_status("No labels — create via CLI".into());
+            return;
+        }
+        let detail_labels: Vec<String> = self
+            .detail_issue
+            .as_ref()
+            .map(|d| d.refs.labels.iter().map(|l| l.id.clone()).collect())
+            .unwrap_or_default();
+
+        let idx = self.label_cycle_idx % self.labels.len();
+        let label = self.labels[idx].clone();
+        self.label_cycle_idx = (idx + 1) % self.labels.len();
+
+        if detail_labels.contains(&label.id) {
+            let params = proto::LabelUnassignParams {
+                issue_id: issue.id.clone(),
+                label_ids: vec![label.id.clone()],
+            };
+            self.rpc_mutate_with_status(
+                proto::METHOD_LABEL_UNASSIGN,
+                "remove label",
+                params,
+                format!("{} − label {}", issue.issue_key, label.name),
+                |app| app.refresh_selected_issue(),
+            );
+        } else {
+            let params = proto::LabelAssignParams {
+                issue_id: issue.id.clone(),
+                label_ids: vec![label.id.clone()],
+            };
+            self.rpc_mutate_with_status(
+                proto::METHOD_LABEL_ASSIGN,
+                "add label",
+                params,
+                format!("{} + label {}", issue.issue_key, label.name),
+                |app| app.refresh_selected_issue(),
+            );
+        }
+    }
+
+    pub fn detail_scroll_max(&self) -> usize {
+        self.detail_total_lines.saturating_sub(self.detail_visible_lines)
+    }
+
+    pub fn detail_scroll_down(&mut self) {
+        if self.detail_scroll < self.detail_scroll_max() {
+            self.detail_scroll += 1;
+        }
+    }
+
+    pub fn detail_scroll_up(&mut self) {
+        self.detail_scroll = self.detail_scroll.saturating_sub(1);
+    }
+
+    pub fn reset_detail_scroll(&mut self) {
+        self.detail_scroll = 0;
+    }
+
+    pub fn open_due_modal(&mut self) {
+        if self.selected_issue().is_none() {
+            self.set_status("Select an issue first".into());
+            return;
+        }
+        let current = self
+            .detail_issue
+            .as_ref()
+            .and_then(|d| d.issue.due_date.clone())
+            .unwrap_or_default();
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Set due date (YYYY-MM-DD, empty to clear)".into(),
+            input: current.clone(),
+            cursor: current.len(),
+            kind: TextInputKind::DueDate,
+        });
+    }
+
+    pub fn open_comment_modal(&mut self) {
+        if self.selected_issue().is_none() {
+            self.set_status("Select an issue first".into());
+            return;
+        }
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Add comment (Enter to submit, Esc to cancel)".into(),
+            input: String::new(),
+            cursor: 0,
+            kind: TextInputKind::Comment,
+        });
+    }
+
+    pub fn open_delete_confirm(&mut self) {
+        let Some(issue) = self.selected_issue() else {
+            self.set_status("Select an issue first".into());
+            return;
+        };
+        self.modal = Modal::Confirm(ConfirmModal {
+            title: "Delete issue".into(),
+            message: format!(
+                "Delete {} — {}?  [y] confirm  [Esc] cancel",
+                issue.issue_key, issue.title
+            ),
+        });
+    }
+
+    pub fn cancel_modal(&mut self) {
+        self.modal = Modal::None;
+    }
+
+    pub fn modal_insert_char(&mut self, c: char) {
+        if let Modal::TextInput(ref mut m) = self.modal {
+            m.input.insert(m.cursor, c);
+            m.cursor += 1;
+        }
+    }
+
+    pub fn modal_delete_char(&mut self) {
+        if let Modal::TextInput(ref mut m) = self.modal {
+            if m.cursor > 0 {
+                m.cursor -= 1;
+                m.input.remove(m.cursor);
+            }
+        }
+    }
+
+    pub fn submit_modal(&mut self) {
+        match self.modal.clone() {
+            Modal::TextInput(m) => match m.kind {
+                TextInputKind::DueDate => self.submit_due_modal(m.input),
+                TextInputKind::Comment => self.submit_comment_modal(m.input),
+            },
+            Modal::Confirm(_) => {}
+            Modal::None => {}
+        }
+    }
+
+    pub fn confirm_modal(&mut self) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.cancel_modal();
+            return;
+        };
+        let params = proto::IssueDeleteParams {
+            issue_id: issue.id.clone(),
+            idempotency_key: None,
+        };
+        self.modal = Modal::None;
+        self.rpc_mutate_with_status(
+            proto::METHOD_ISSUE_DELETE,
+            "delete issue",
+            params,
+            format!("Deleted {}", issue.issue_key),
+            |app| {
+                app.detail_issue = None;
+                app.detail_activities.clear();
+                app.detail_comments.clear();
+                let _ = app.fetch_all_issues();
+            },
+        );
+    }
+
+    fn submit_due_modal(&mut self, input: String) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.cancel_modal();
+            return;
+        };
+        let due = if input.trim().is_empty() {
+            None
+        } else {
+            Some(input.trim().to_string())
+        };
+        let params = proto::IssueSetDueParams {
+            issue_id: issue.id.clone(),
+            due_date: due.clone(),
+            expected_version: issue.version,
+            idempotency_key: None,
+        };
+        self.modal = Modal::None;
+        let label = due.unwrap_or_else(|| "cleared".into());
+        self.rpc_mutate_with_status(
+            proto::METHOD_ISSUE_SET_DUE,
+            "set due date",
+            params,
+            format!("{} due → {label}", issue.issue_key),
+            |app| app.refresh_selected_issue(),
+        );
+    }
+
+    fn submit_comment_modal(&mut self, input: String) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.cancel_modal();
+            return;
+        };
+        if input.trim().is_empty() {
+            self.set_status("Comment cannot be empty".into());
+            return;
+        }
+        let params = proto::CommentAddParams {
+            issue_id: issue.id.clone(),
+            author_id: self.client.actor.id.clone(),
+            body: input.trim().to_string(),
+            idempotency_key: None,
+        };
+        self.modal = Modal::None;
+        self.rpc_mutate_with_status(
+            proto::METHOD_COMMENT_ADD,
+            "add comment",
+            params,
+            format!("Comment added to {}", issue.issue_key),
+            |app| app.refresh_selected_issue(),
+        );
+    }
+
+    fn rpc_mutate<P: serde::Serialize>(
+        &mut self,
+        method: &str,
+        op: &str,
+        params: P,
+        on_success: fn(&mut App),
+    ) {
+        self.rpc_mutate_with_status(method, op, params, String::new(), on_success);
+    }
+
+    fn rpc_mutate_with_status<P: serde::Serialize>(
+        &mut self,
+        method: &str,
+        op: &str,
+        params: P,
+        success_msg: String,
+        on_success: fn(&mut App),
+    ) {
+        if self.connection_lost && !self.try_reconnect_quiet() {
+            return;
+        }
+        match serde_json::to_value(params) {
+            Ok(value) => match self.client.call(method, Some(value)) {
+                Ok(resp) => {
+                    if let Some(err) = resp.error {
+                        self.set_status(format!("{op} failed: {:?}", err));
+                    } else {
+                        if !success_msg.is_empty() {
+                            self.set_status(success_msg);
+                        }
+                        on_success(self);
+                    }
+                }
+                Err(e) => self.handle_client_error(op, e),
+            },
+            Err(e) => self.set_status(format!("Serialization error: {e}")),
+        }
     }
 
     pub fn activity_feed_title(&self) -> String {
@@ -1046,6 +1662,7 @@ impl App {
             return;
         }
         self.selected_issue_idx = idx;
+        self.reset_detail_scroll();
         let issue_id = self.issues[idx].id.clone();
         if let Err(e) = self.load_issue_detail(&issue_id) {
             self.handle_client_error("load issue detail", e);
@@ -1167,6 +1784,53 @@ fn iteration_contains_date(iteration: &proto::Iteration, date: chrono::NaiveDate
         (Some(s), Some(e)) => s <= date && date <= e,
         _ => false,
     }
+}
+
+fn next_issue_state(current: &str, reverse: bool, forbid_done_to_backlog: bool) -> &'static str {
+    const ORDER: &[&str] = &[
+        proto::STATE_BACKLOG,
+        proto::STATE_TODO,
+        proto::STATE_IN_PROGRESS,
+        proto::STATE_REVIEW,
+        proto::STATE_DONE,
+    ];
+    let idx = ORDER
+        .iter()
+        .position(|s| *s == current)
+        .unwrap_or(1);
+    if !reverse {
+        let mut next_idx = (idx + 1) % ORDER.len();
+        // Daemon forbids done→backlog by default; skip backlog and reopen via todo.
+        if forbid_done_to_backlog
+            && current == proto::STATE_DONE
+            && ORDER[next_idx] == proto::STATE_BACKLOG
+        {
+            next_idx = (next_idx + 1) % ORDER.len();
+        }
+        ORDER[next_idx]
+    } else {
+        ORDER[(idx + ORDER.len() - 1) % ORDER.len()]
+    }
+}
+
+fn format_state_update_error(
+    err: &proto::RPCError,
+    issue: &proto::Issue,
+    target: &str,
+) -> String {
+    if err.code == proto::CODE_STATE_TRANSITION_INVALID {
+        if issue.state == proto::STATE_DONE && target == proto::STATE_BACKLOG {
+            return format!(
+                "{}: cannot move done → backlog (policy). Press s to reopen via todo, or {{ to step left column-by-column",
+                issue.issue_key
+            );
+        }
+        return format!(
+            "{}: invalid transition {} → {}",
+            issue.issue_key, issue.state, target
+        );
+    }
+    format!("Failed to update {} state: {}", issue.issue_key, err.message)
 }
 
 fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {

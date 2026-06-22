@@ -299,8 +299,8 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 		limit = 50
 	}
 	allowedSorts := map[string]bool{
-		"updated_at": true, "created_at": true, "title": true,
-		"state": true, "priority": true, "sequence_number": true,
+        "updated_at": true, "created_at": true, "title": true,
+        "state": true, "priority": true, "sequence_number": true, "due_date": true,
 	}
 	if sort == "" {
 		sort = "updated_at"

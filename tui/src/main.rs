@@ -4,7 +4,7 @@ mod proto;
 mod ui;
 
 use crate::app::App;
-use crate::ui::input::{handle_f_leader, handle_f_state_sub, handle_g_leader, handle_key, InputResult};
+use crate::ui::input::{handle_f_leader, handle_f_state_sub, handle_g_leader, handle_key, handle_o_leader, InputResult};
 use anyhow::{Context, Result};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
@@ -59,12 +59,14 @@ fn main() -> Result<()> {
     let mut g_pending = false;
     let mut f_pending = false;
     let mut f_state_pending = false;
+    let mut o_pending = false;
     let result: Result<()> = run_event_loop(
         &mut terminal,
         &mut app,
         &mut g_pending,
         &mut f_pending,
         &mut f_state_pending,
+        &mut o_pending,
         &mut last_tick,
         tick_rate,
     );
@@ -76,12 +78,14 @@ fn main() -> Result<()> {
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     app: &mut App,
     g_pending: &mut bool,
     f_pending: &mut bool,
     f_state_pending: &mut bool,
+    o_pending: &mut bool,
     last_tick: &mut Instant,
     tick_rate: Duration,
 ) -> Result<()> {
@@ -96,6 +100,11 @@ fn run_event_loop(
         if has_event {
             if let Ok(Event::Key(key)) = crossterm::event::read() {
                 if key.kind == KeyEventKind::Press {
+                    if *o_pending {
+                        *o_pending = false;
+                        handle_o_leader(app, key);
+                        continue;
+                    }
                     if *g_pending {
                         *g_pending = false;
                         handle_g_leader(app, key);
@@ -116,11 +125,21 @@ fn run_event_loop(
                         continue;
                     }
 
-                    if key.code == KeyCode::Char('g') && !app.command_palette.open {
+                    let leaders_active =
+                        !app.modal.is_open() && !app.help_open && !app.command_palette.open;
+
+                    if leaders_active
+                        && key.code == KeyCode::Char('o')
+                        && key.modifiers != KeyModifiers::SHIFT
+                    {
+                        *o_pending = true;
+                        continue;
+                    }
+                    if leaders_active && key.code == KeyCode::Char('g') {
                         *g_pending = true;
                         continue;
                     }
-                    if key.code == KeyCode::Char('f') && !app.command_palette.open {
+                    if leaders_active && key.code == KeyCode::Char('f') {
                         *f_pending = true;
                         continue;
                     }
