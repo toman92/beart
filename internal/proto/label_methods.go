@@ -16,13 +16,15 @@ type LabelUpdateParams struct {
 }
 
 type LabelAssignParams struct {
-	IssueID string   `json:"issue_id"`
-	LabelIDs []string `json:"label_ids"`
+	IssueID    string   `json:"issue_id"`
+	LabelIDs   []string `json:"label_ids"`
+	LabelNames []string `json:"label_names,omitempty"`
 }
 
 type LabelUnassignParams struct {
-	IssueID string   `json:"issue_id"`
-	LabelIDs []string `json:"label_ids"`
+	IssueID    string   `json:"issue_id"`
+	LabelIDs   []string `json:"label_ids"`
+	LabelNames []string `json:"label_names,omitempty"`
 }
 
 type LabelListParams struct {

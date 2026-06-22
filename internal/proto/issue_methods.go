@@ -11,6 +11,7 @@ type IssueCreateParams struct {
 	AssigneeID     *string  `json:"assignee_id,omitempty"`
 	DueDate        *string  `json:"due_date,omitempty"`
 	Labels         []string `json:"labels,omitempty"`
+	LabelNames     []string `json:"label_names,omitempty"`
 	IdempotencyKey string   `json:"idempotency_key,omitempty"`
 }
 
@@ -23,6 +24,7 @@ type IssueUpdateParams struct {
 	DueDate        *string  `json:"due_date,omitempty"`
 	IterationID    *string  `json:"iteration_id,omitempty"`
 	Labels         []string `json:"labels,omitempty"`
+	LabelNames     []string `json:"label_names,omitempty"`
 	ExpectedVersion int     `json:"expected_version,omitempty"`
 	IdempotencyKey string   `json:"idempotency_key,omitempty"`
 }

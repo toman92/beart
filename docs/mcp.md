@@ -81,8 +81,8 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `list_projects` | List projects (paginated, filter deleted) |
 | `get_project` | Get a project by id or identifier |
 | `update_project` | Update project name, description, auto-complete settings |
-| `create_issue` | Create an issue (project, title, description, state?, parent_id?, iteration_id?, priority?, assignee_id?, due_date?, labels?) |
-| `update_issue` | Update issue fields (expected_version?, idempotency_key?) |
+| `create_issue` | Create an issue (project, title, description, state?, parent_id?, iteration_id?, priority?, assignee_id?, due_date?, labels?, label_names?) |
+| `update_issue` | Update issue fields (labels?, label_names?, expected_version?, idempotency_key?) |
 | `update_issue_state` | Transition state (blocker-checked) |
 | `get_issue` | Get issue fields + **refs/counts** (not full nested expansion) |
 | `get_issue_tree` | Full nested expansion paginated by depth+breadth |
@@ -94,9 +94,10 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `add_comment` | Add a markdown comment |
 | `update_comment` | Update a comment (expected_version?) |
 | `list_comments` | Paginated comments for an issue |
-| `manage_labels` | Add/remove labels on an issue (or create label) |
+| `manage_labels` | Add/remove labels by ID or name (`add_label_names` / `remove_label_names`; names are created on add if missing) |
 | `list_labels` | List labels (optionally by project) |
 | `update_label` | Update label name or color |
+| `create_label` | Create a label (idempotent — returns existing if name already exists in project) |
 | `list_iterations` | List iterations for a project |
 | `get_iteration` | Get an iteration by ID |
 | `create_iteration` | Create an iteration (name, start, end) |
