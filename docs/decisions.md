@@ -27,6 +27,10 @@ non-trivial choice.
 footprint; robust supervision. Depends on systemd (standard on modern Linux);
 client-spawn fallback is a roadmap nicety. See `architecture.md`.
 
+**Update (2026-06):** Socket activation was removed. `beartd` binds
+`$XDG_RUNTIME_DIR/local-tracker/core.sock` directly when the service starts. Upgrade and
+install scripts disable legacy `beart-daemon.socket`.
+
 ---
 
 ## D-02 — Actor identity & authorization  · LOCKED

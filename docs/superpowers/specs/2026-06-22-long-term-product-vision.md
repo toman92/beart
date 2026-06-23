@@ -185,7 +185,7 @@ Revisit only if a split packaging model becomes worthwhile (low priority).
 
 | OS | Transport | Supervisor | Status |
 |----|-----------|------------|--------|
-| Linux | UDS | systemd socket activation | v1 |
+| Linux | UDS | systemd user service (`beart-daemon`) | v1 |
 | Linux (no systemd) | UDS | client-spawn (BRT-29) | near-term |
 | macOS | UDS | launchd | explore — epic |
 | Windows | named pipes | client-spawn | explore — epic |

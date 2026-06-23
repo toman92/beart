@@ -25,7 +25,7 @@
 {
   "mcpServers": {
     "beart": {
-      "command": "/usr/local/bin/beart-mcp",
+      "command": "/home/user/.local/bin/beart-mcp",
       "env": {
         "BEART_AGENT_TOKEN": "bt_xxxxxxxxxxxxxxxxxxxxx",
         "BEART_SOCKET_PATH": "/run/user/1000/local-tracker/core.sock"
@@ -34,6 +34,9 @@
   }
 }
 ```
+
+Use an absolute path to the compiled binary (typically `~/.local/bin/beart-mcp` after
+install). Do not wrap `beart-mcp` in a shell script.
 
 Generate with `beart mcp config --token bt_...`.
 
@@ -86,7 +89,7 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `update_issue_state` | Transition state (blocker-checked) |
 | `get_issue` | Get issue fields + **refs/counts** (not full nested expansion) |
 | `get_issue_tree` | Full nested expansion paginated by depth+breadth |
-| `list_issues` | Paginated list w/ rich filters (D-12) |
+| `list_issues` | Paginated list w/ rich filters (D-12); `label_key` filters by canonical label name across projects |
 | `search_issues` | FTS5 `MATCH` query; paginated; snippet + rank |
 | `add_dependency` | X blocks Y (cycle-checked, depth-capped) |
 | `remove_dependency` | Remove a dependency edge |
@@ -127,10 +130,10 @@ Built-in defenses (daemon layer):
 3. **Initialize probe** — tries daemon connectivity on session start; initialize still succeeds if daemon is briefly down (retries on tool calls).
 4. **Lazy daemon connect** — process starts without requiring daemon; connect retries with backoff instead of exiting (BRT-72).
 5. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
-5. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
+6. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
    does not exit (see BRT-71).
-6. **Request logging** — every MCP method logged when `BEART_MCP_LOG` is set (includes version + pid at startup).
-7. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
+7. **Request logging** — every MCP method logged when `BEART_MCP_LOG` is set (includes version + pid at startup).
+8. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
 
 Install rule: **`beart-mcp` must be the compiled Go binary** on PATH or an absolute path.
 Do not wrap it in shell scripts (breaks upgrades, stale processes, and error handling).
@@ -152,14 +155,21 @@ When a host restarts MCP it sends **SIGTERM**; `beart-mcp` closes stdin and exit
 
 #### Upgrading beart-mcp
 
-After `go build` or package install, **restart the MCP server in your host** (Cursor: toggle
-the Beart server off/on in MCP settings). The old subprocess keeps running until the host
+After building or installing new binaries, restart MCP in your host (Cursor: toggle the
+Beart server off/on in MCP settings). The old subprocess keeps running until the host
 restarts it — stale binaries cause symptoms like `unknown method: ping` in logs.
 
 ```bash
-go build -o ~/.local/bin/beart-mcp ./cmd/beart-mcp/
-# Then restart Beart MCP in Cursor (or your host)
+# From a git checkout (recommended)
+./deploy/upgrade.sh --restart-mcp
+
+# Or after building into bin/
+beart upgrade --bin-dir ./bin --restart-mcp
 ```
+
+Do **not** `cp` over `~/.local/bin/beart-mcp` while MCP hosts are running (`Text file busy`).
+Do **not** rename the server entry in `mcp.json` to force a refresh — toggle the server
+off/on instead.
 
 Optional: set `BEART_MCP_LOG=/path/to/log` in the host env block. Logs go to stderr and the file (0600). Records startup, tool calls (with duration), reconnects, and daemon RPC failures. See `docs/usage.md` § Diagnostics & logging.
 

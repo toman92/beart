@@ -48,24 +48,15 @@ Or build from source:
 git clone https://github.com/toman92/beart.git
 cd beart
 
-# Build the Go binaries
-go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
+# Build and install (recommended — handles running beart-mcp safely)
+./deploy/upgrade.sh --tui --restart-mcp
 
-# Build the TUI
-cargo build --release
-
-# Install
-mkdir -p ~/.local/bin
-cp bin/* ~/.local/bin/
-cp target/release/beart-tui ~/.local/bin/
-mkdir -p ~/.config/systemd/user
-cp deploy/systemd/beart-daemon.* ~/.config/systemd/user/
-
-# Initialize (creates config, database, user token, audit chain)
+# First-time only: initialize config, database, and systemd unit
 beart init --systemd
-systemctl --user daemon-reload
-systemctl --user enable --now beart-daemon.socket
+systemctl --user enable --now beart-daemon
 ```
+
+See [deploy/README.md](deploy/README.md) for manual steps and upgrade options.
 
 ### Use
 
@@ -119,7 +110,7 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 
 | Component | Description | Binary |
 |-----------|-------------|--------|
-| **Daemon** (`beartd`) | The core: SQLite storage, state machine, audit chain, writer goroutine, IPC server. Runs as a systemd user unit (socket-activated, zero footprint when idle). | `beartd` |
+| **Daemon** (`beartd`) | The core: SQLite storage, state machine, audit chain, writer goroutine, IPC server. Runs as a systemd user service. | `beartd` |
 | **CLI** (`beart`) | Full command-line interface for all operations: init, status, backups, agent management, CRUD for issues/projects/labels/iterations, search, audit verification. | `beart` |
 | **TUI** (`beart-tui`) | Terminal UI: 3-pane layout, command palette, 9 views, live updates, keyboard-driven. | `beart-tui` |
 | **MCP Server** (`beart-mcp`) | Stdio MCP server exposing ~20 tools + resources for AI agents. Spawned per-session by the MCP host. | `beart-mcp` |
@@ -222,7 +213,7 @@ go test -bench . ./internal/core/
 - **TUI**: Rust, `ratatui` + `crossterm`
 - **Storage**: SQLite (WAL mode, single file)
 - **IPC**: Unix Domain Sockets, JSON-RPC 2.0
-- **Transport**: systemd socket activation
+- **Transport**: Unix domain socket at `$XDG_RUNTIME_DIR/local-tracker/core.sock`
 
 ## Roadmap
 
