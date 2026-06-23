@@ -33,17 +33,27 @@ install_binary() {
     mv "$tmp" "$dest"
 }
 
-# stop_beart_daemon — stop systemd user service (socket may stay active).
+# stop_beart_daemon — stop systemd user service (and legacy socket unit).
 stop_beart_daemon() {
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user stop beart-daemon.service 2>/dev/null || true
+        systemctl --user stop beart-daemon.socket 2>/dev/null || true
+    fi
+}
+
+# configure_beart_daemon — direct service start; socket activation breaks path dial.
+configure_beart_daemon() {
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user disable --now beart-daemon.socket 2>/dev/null || true
+        systemctl --user daemon-reload
+        systemctl --user enable beart-daemon.service 2>/dev/null || true
     fi
 }
 
 # start_beart_daemon — reload units and start daemon.
 start_beart_daemon() {
     if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user daemon-reload 2>/dev/null || true
+        configure_beart_daemon
         systemctl --user start beart-daemon.service 2>/dev/null || \
             systemctl --user start beart-daemon 2>/dev/null || true
     fi

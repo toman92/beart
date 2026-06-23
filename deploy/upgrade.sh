@@ -61,6 +61,7 @@ if [[ "$SKIP_BUILD" != true ]]; then
 fi
 
 install_systemd_units "$ROOT/deploy"
+configure_beart_daemon
 
 if [[ "$SKIP_DAEMON" != true ]]; then
     echo "Stopping beart-daemon..."

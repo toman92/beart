@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # Close review issues and record the seamless upgrade work.
-# Usage: ./scripts/close_review_issues.sh
 set -euo pipefail
 
-if ! beart doctor >/dev/null 2>&1; then
-    echo "beart doctor failed — start the daemon first:" >&2
+if ! beart status >/dev/null 2>&1; then
+    echo "beart status failed — fix the daemon first:" >&2
     echo "  ./deploy/upgrade.sh --restart-mcp" >&2
     exit 1
 fi
 
 KEY=$(beart --json issue create --project BRT \
     --title "Ops: seamless upgrade via unlink-and-replace (no Text file busy)" \
-    --description "Production-grade install/upgrade: beart upgrade, deploy/upgrade.sh, install_binary unlink-and-replace. Commit 46ff3d2." \
+    --description "Production-grade install/upgrade: beart upgrade, deploy/upgrade.sh, install_binary unlink-and-replace. Commits 46ff3d2, 2841a27." \
     --priority medium \
     | python3 -c "import json,sys; print(json.load(sys.stdin)['issue_key'])")
 
