@@ -3,8 +3,7 @@ Description=Beart local issue tracker daemon
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/beartd daemon
-SocketActivate=yes
+ExecStart=%h/.local/bin/beartd daemon
 Restart=on-failure
 RestartSec=5
 
@@ -12,7 +11,8 @@ NoNewPrivileges=true
 RestrictAddressFamilies=AF_UNIX
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=true
+# User-local install: binary lives in ~/.local/bin; ProtectHome hides it from systemd.
+ProtectHome=false
 ReadWritePaths=%h/.local/share/local-tracker
 ReadWritePaths=%h/.config/local-tracker
 RuntimeDirectory=local-tracker
