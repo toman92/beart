@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,14 +101,20 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 		checks = append(checks, doctorCheck{Name: "database", OK: true, Detail: dbPath})
 	}
 
-	if _, err := os.Stat(socketPath); err != nil {
+	if socketDialOK(socketPath) {
+		checks = append(checks, doctorCheck{Name: "socket", OK: true, Detail: socketPath})
+	} else if _, err := os.Stat(socketPath); err != nil {
 		checks = append(checks, doctorCheck{
 			Name:   "socket",
 			OK:     false,
-			Detail: socketPath + " missing; start daemon: systemctl --user start beart-daemon",
+			Detail: socketPath + " missing; start daemon: systemctl --user restart beart-daemon",
 		})
 	} else {
-		checks = append(checks, doctorCheck{Name: "socket", OK: true, Detail: socketPath})
+		checks = append(checks, doctorCheck{
+			Name:   "socket",
+			OK:     false,
+			Detail: socketPath + " exists but not accepting connections; systemctl --user restart beart-daemon",
+		})
 	}
 
 	mcpPath := resolveBeartMCPPath()
@@ -185,4 +192,13 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 
 	_ = filepath.Clean(socketPath)
 	return checks
+}
+
+func socketDialOK(socketPath string) bool {
+	conn, err := net.DialTimeout("unix", socketPath, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
