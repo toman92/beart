@@ -211,8 +211,8 @@ func installSystemdUnit() error {
 Description=Beart local issue tracker daemon
 
 [Service]
-Type=notify
-ExecStart=/usr/local/bin/beartd daemon
+Type=simple
+ExecStart=%h/.local/bin/beartd daemon
 Restart=on-failure
 RestartSec=5
 
@@ -220,7 +220,7 @@ NoNewPrivileges=true
 RestrictAddressFamilies=AF_UNIX
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=true
+ProtectHome=false
 ReadWritePaths=%h/.local/share/local-tracker %h/.config/local-tracker
 RuntimeDirectory=local-tracker
 RuntimeDirectoryMode=0700
