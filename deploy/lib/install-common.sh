@@ -59,7 +59,20 @@ start_beart_daemon() {
     fi
 }
 
-# restart_beart_mcp — terminate running beart-mcp so hosts spawn fresh binaries.
+# wait_beart_socket PATH [seconds] — poll until the daemon socket accepts connections.
+wait_beart_socket() {
+    local sock="$1"
+    local timeout="${2:-15}"
+    local i
+    for ((i = 0; i < timeout; i++)); do
+        if python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(0.5); s.connect('$sock'); s.close()" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
 restart_beart_mcp() {
     if ! command -v pgrep >/dev/null 2>&1; then
         return 0

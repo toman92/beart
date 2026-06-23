@@ -81,12 +81,19 @@ fi
 if [[ "$SKIP_DAEMON" != true ]]; then
     echo "Starting beart-daemon..."
     start_beart_daemon
+    SOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/local-tracker/core.sock"
+    if ! wait_beart_socket "$SOCK" 15; then
+        echo "warning: socket $SOCK not ready after 15s — run: journalctl --user -u beart-daemon -n 20" >&2
+    fi
 fi
 
 # Prefer new beart for doctor if install succeeded.
 if command -v "$BINDIR/beart" >/dev/null 2>&1; then
     echo ""
-    "$BINDIR/beart" doctor || true
+    if ! "$BINDIR/beart" doctor; then
+        echo ""
+        echo "If socket/daemon failed: systemctl --user restart beart-daemon && sleep 2 && beart doctor" >&2
+    fi
 else
     echo ""
     echo "Run: beart doctor"
