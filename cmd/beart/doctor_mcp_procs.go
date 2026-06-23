@@ -171,7 +171,7 @@ func doctorMCPProcessCheck() doctorCheck {
 				b.WriteString(" [orphan? parent=init]")
 			}
 		}
-		b.WriteString(". Disable beart in unused hosts (e.g. Cursor vs Kilo) to reduce duplicates.")
+		b.WriteString(". Toggle MCP in unused hosts, or run `beart upgrade --restart-mcp` / `./deploy/upgrade.sh --restart-mcp`.")
 		return doctorCheck{
 			Name:    "beart-mcp processes",
 			OK:      true,

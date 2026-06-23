@@ -39,9 +39,13 @@ go build -o bin/ ./cmd/beart
 go build -o bin/ ./cmd/beartd
 go build -o bin/ ./cmd/beart-mcp
 
+# Install
 mkdir -p ~/.local/bin
 cp bin/* ~/.local/bin/
 chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
+
+# Prefer instead (safe upgrade, handles running beart-mcp):
+# ./deploy/upgrade.sh --tui --restart-mcp
 
 mkdir -p ~/.config/systemd/user
 mkdir -p ~/.config/systemd/user
@@ -113,26 +117,57 @@ beart agent revoke <agent-id>
 
 ## Updating
 
-1. Replace the binary:
+**Do not** `cp` over `~/.local/bin/beart-mcp` while MCP hosts are running — Linux returns
+`Text file busy`. Use the upgrade script or `beart upgrade` instead (unlink-and-replace).
+
+### From a git checkout (recommended for development)
 
 ```bash
-# If built from source:
-cd beart && git pull
-go build -o ~/.local/bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
-
-# Or download the latest release:
-curl -sL -o ~/.local/bin/beart-tui "https://github.com/toman92/beart/releases/latest/download/beart-tui-linux-amd64"
-chmod 0700 ~/.local/bin/beart-tui
-# (repeat for beartd and beart-mcp)
+cd beart
+./deploy/upgrade.sh --tui --restart-mcp
 ```
 
-2. Restart the daemon:
+This builds, stops the daemon, installs all binaries safely, optionally restarts
+`beart-mcp`, starts the daemon, and runs `beart doctor`.
+
+Options: `--skip-build`, `--no-daemon`, `--tui`, `--restart-mcp`.
+
+### After `beart upgrade` is available in your installed CLI
 
 ```bash
-systemctl --user restart beart-daemon
+cd beart
+go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
+cargo build --release && cp target/release/beart-tui bin/
+beart upgrade --bin-dir ./bin --tui --restart-mcp
 ```
 
-Migrations run automatically on restart.
+### From GitHub releases
+
+```bash
+curl -sL ... | bash   # deploy/install.sh — uses the same safe install path
+```
+
+Or re-run `./install.sh` after pulling a new release tag.
+
+### After any upgrade
+
+```bash
+beart doctor
+```
+
+Toggle Beart MCP off/on in your IDE if `--restart-mcp` was not used and doctor shows
+running `beart-mcp` processes on an old build.
+
+### Full reinstall (keep data)
+
+```bash
+systemctl --user stop beart-daemon
+./deploy/upgrade.sh --tui --restart-mcp
+```
+
+Config and database are preserved. Use `beart init --force` only for a true wipe.
+
+Migrations run automatically on daemon restart.
 
 ## Backups
 
