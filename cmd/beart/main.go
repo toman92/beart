@@ -57,6 +57,8 @@ func main() {
 		handleAudit(args[1:], jsonOut)
 	case "migrate":
 		handleMigrate(args[1:], jsonOut)
+	case "upgrade":
+		handleUpgrade(args[1:], jsonOut)
 	case "config":
 		handleConfig(args[1:], jsonOut)
 	case "issue":
@@ -111,6 +113,8 @@ Management:
   backup                        Manual online backup trigger
   restore <snapshot>            Restore from snapshot (warn, copy, restart)
   migrate                       Run pending migrations
+  upgrade --bin-dir <path>      Install/replace binaries (safe while beart-mcp runs)
+                                [--bindir ~/.local/bin] [--tui] [--restart-mcp]
 
 Agent management:
   agent add <name> [--caps json]    Mint agent token (printed once)
