@@ -221,13 +221,23 @@ RestrictAddressFamilies=AF_UNIX
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=false
-ReadWritePaths=%h/.local/share/local-tracker %h/.config/local-tracker
+ReadWritePaths=%h/.local/share/local-tracker
+ReadWritePaths=%h/.config/local-tracker
 RuntimeDirectory=local-tracker
 RuntimeDirectoryMode=0700
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictNamespaces=true
 MemoryDenyWriteExecute=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount
 
 [Install]
 WantedBy=default.target
@@ -236,22 +246,6 @@ WantedBy=default.target
 	servicePath := filepath.Join(unitDir, "beart-daemon.service")
 	if err := os.WriteFile(servicePath, []byte(serviceContent), 0600); err != nil {
 		return fmt.Errorf("write service file: %w", err)
-	}
-
-	socketContent := `[Unit]
-Description=Beart daemon socket
-
-[Socket]
-ListenStream=%t/local-tracker/core.sock
-SocketUser=%U
-SocketMode=0600
-
-[Install]
-WantedBy=sockets.target
-`
-	socketPath := filepath.Join(unitDir, "beart-daemon.socket")
-	if err := os.WriteFile(socketPath, []byte(socketContent), 0600); err != nil {
-		return fmt.Errorf("write socket file: %w", err)
 	}
 
 	return nil

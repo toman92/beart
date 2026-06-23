@@ -124,6 +124,5 @@ install_systemd_units() {
     mkdir -p "$unit_dir"
     if [[ -f "$script_dir/systemd/beart-daemon.service" ]]; then
         cp "$script_dir/systemd/beart-daemon.service" "$unit_dir/"
-        cp "$script_dir/systemd/beart-daemon.socket" "$unit_dir/"
     fi
 }

@@ -71,7 +71,7 @@ evolution, and revised non-goals.
 | SQLite single-writer ceiling under extreme agent concurrency | Write throughput saturates; p99 mutations blow past 50ms under very high agent write load | Nightly load test (D-27); if hit, roadmap `project_sequences` counter + batched writes or a writer queue depth limit with backpressure |
 | FTS5 trigger write overhead | Every issue insert/update runs 3 triggers → mutation cost rises with FTS size | Benchmark `p99 mutation` on the 10k fixture; if exceeded, consider periodic (non-trigger) FTS rebuild or external-content with manual sync |
 | Audit threat model honesty | Users may over-trust the "cryptographic" label | **Document** the FS-compromise limitation prominently; roadmap Ed25519 + out-of-DB anchor |
-| systemd dependency | Users on non-systemd Linux (rare) can't use socket activation | Thin platform interface (D-21); roadmap client-spawn fallback |
+| systemd dependency | Users on non-systemd Linux (rare) can't use the user unit | Thin platform interface (D-21); roadmap client-spawn fallback |
 | Rust ↔ Go proto drift | TUI breaks silently when `internal/proto` changes | Round-trip integration tests in CI (D-27); generated bindings roadmap |
 | Reproducible-build drift across Go versions | Release artifacts differ by Go version | Pin Go toolchain in CI (D-22, D-26); reproducible-build verification step |
 | `modernc.org/sqlite` FTS5 build flags | FTS5 may not be enabled in the vendored build → `issues_fts` creation fails at runtime | **Verify at init/CI** that `CREATE VIRTUAL TABLE ... USING fts5` works against the linked driver; add a CI assertion; if missing, build with the FTS5-enabled tag |

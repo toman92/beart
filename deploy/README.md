@@ -26,8 +26,9 @@ The install script:
 1. Detects your architecture (amd64/arm64)
 2. Downloads the latest release binaries from GitHub
 3. Places them in `~/.local/bin/`
-4. Installs the systemd unit + socket to `~/.config/systemd/user/`
+4. Installs the systemd unit to `~/.config/systemd/user/`
 5. Runs `beart init --systemd` if not yet initialized
+6. Starts `beart-daemon` (disables legacy socket activation if present)
 
 ## Manual Install (build from source)
 
@@ -35,27 +36,21 @@ The install script:
 git clone https://github.com/toman92/beart.git
 cd beart
 
-go build -o bin/ ./cmd/beart
-go build -o bin/ ./cmd/beartd
-go build -o bin/ ./cmd/beart-mcp
+# Recommended: build, install, start daemon, run doctor
+./deploy/upgrade.sh --tui --restart-mcp
 
-# Install
-mkdir -p ~/.local/bin
-cp bin/* ~/.local/bin/
-chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
+# First-time only (creates config, database, systemd unit)
+beart init --systemd
+systemctl --user enable --now beart-daemon
+```
 
-# Prefer instead (safe upgrade, handles running beart-mcp):
-# ./deploy/upgrade.sh --tui --restart-mcp
+Low-level manual steps (avoid `cp` over running `beart-mcp` — use `./deploy/upgrade.sh` instead):
 
-mkdir -p ~/.config/systemd/user
+```bash
+go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
 mkdir -p ~/.config/systemd/user
 cp deploy/systemd/beart-daemon.service ~/.config/systemd/user/
-cp deploy/systemd/beart-daemon.socket ~/.config/systemd/user/
-
-beart init --systemd
-systemctl --user daemon-reload
-systemctl --user enable --now beart-daemon.socket
-systemctl --user start beart-daemon
+beart upgrade --bin-dir ./bin --restart-mcp
 ```
 
 ## Configuration
@@ -89,14 +84,19 @@ beart config validate
 ## Starting & Stopping the Daemon
 
 ```bash
-# Enable socket activation (starts daemon on first connection)
-systemctl --user enable --now beart-daemon.socket
+# Enable and start (daemon creates the socket on startup)
+systemctl --user enable --now beart-daemon
 
-# Or manage the daemon directly
-systemctl --user start beart-daemon
 systemctl --user stop beart-daemon
 systemctl --user restart beart-daemon
 systemctl --user status beart-daemon
+```
+
+If you previously used `beart-daemon.socket`, disable it after upgrading:
+
+```bash
+systemctl --user disable --now beart-daemon.socket
+systemctl --user enable --now beart-daemon
 ```
 
 ## Creating Agent Tokens

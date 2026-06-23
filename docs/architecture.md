@@ -11,8 +11,7 @@ Socket (UDS):
                 ┌─────────────────────────────┐
                 │   beartd (Go daemon)         │
                 │   systemd user unit          │
-                │   - owns UDS fd (socket      │
-                │     activation)              │
+                │   - binds UDS on startup     │
                 │   - owns SQLite (WAL)         │
                 │   - enforces all invariants   │
                 │   - writer goroutine +       │
@@ -31,22 +30,22 @@ Socket (UDS):
         └───────────┘    └───────────┘   └─────────────┘
 ```
 
-- **Daemon** (`beartd`): long-lived, systemd **socket-activated** user unit. Zero
-  footprint when idle; supervised/auto-restarted. Owns the UDS fd + SQLite + all
-  invariants + the HMAC audit chain. Generic — no MCP-spec coupling.
-- **TUI** (`beart` binary in Rust): thin UDS client; subscribes on connect for live
-  updates.
-- **CLI** (`beart` binary in Go, management): thin UDS client using the user token.
+- **Daemon** (`beartd`): long-lived systemd **user service** (`beart-daemon.service`).
+  Supervised/auto-restarted. Binds the UDS path on startup, owns SQLite + all invariants
+  + the HMAC audit chain. Generic — no MCP-spec coupling.
+- **TUI** (`beart-tui`, Rust): thin UDS client; subscribes on connect for live updates.
+- **CLI** (`beart`, Go): thin UDS client using the user token.
 - **MCP server** (`beart-mcp`): small **stdio** process the MCP host spawns per session;
-  reads `BEART_AGENT_TOKEN` + `BEART_SOCKET_PATH` from env, dials the fixed UDS path
-  (triggering activation if the daemon is down), authenticates via `session.hello`.
+  reads `BEART_AGENT_TOKEN` + `BEART_SOCKET_PATH` from env, dials the fixed UDS path,
+  authenticates via `session.hello`.
 
 ### Discovery & activation
 
 - Socket path: `$XDG_RUNTIME_DIR/local-tracker/core.sock`
   (fallback `/run/user/$UID/local-tracker/core.sock`).
-- systemd `ListenStream=` hands the fd to the daemon on first connection; the daemon
-  binds + accepts. A client dialing the path auto-activates the daemon if down.
+- Start the daemon with `systemctl --user enable --now beart-daemon`; `beartd` creates
+  the socket under `RuntimeDirectory=local-tracker`. Clients dial the path — if the
+  daemon is down, connection fails until the service is started.
 - Roadmap: a client-spawn fallback for non-systemd environments.
 
 ### Why a daemon (and not an embedded core)

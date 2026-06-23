@@ -55,27 +55,35 @@ This downloads the binaries, installs the systemd unit, and runs `beart init --s
 git clone https://github.com/toman92/beart.git
 cd beart
 
-# Go binaries
-go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
+# Build, install to ~/.local/bin, restart daemon (safe while beart-mcp runs)
+./deploy/upgrade.sh --tui --restart-mcp
 
-# TUI
-cargo build --release
-
-# Install
-mkdir -p ~/.local/bin
-cp bin/* ~/.local/bin/
-cp target/release/beart-tui ~/.local/bin/
-chmod 0700 ~/.local/bin/beart ~/.local/bin/beartd ~/.local/bin/beart-mcp
-
-# systemd unit
-mkdir -p ~/.config/systemd/user
-cp deploy/systemd/beart-daemon.service deploy/systemd/beart-daemon.socket ~/.config/systemd/user/
-
-# Initialize + start
+# First-time only
 beart init --systemd
-systemctl --user daemon-reload
-systemctl --user enable --now beart-daemon.socket
+systemctl --user enable --now beart-daemon
 ```
+
+Do **not** `cp` over `~/.local/bin/beart-mcp` while MCP hosts are running — Linux returns
+`Text file busy`. The upgrade script uses unlink-and-replace instead.
+
+### Upgrade
+
+From a git checkout after pulling new changes:
+
+```bash
+./deploy/upgrade.sh --tui --restart-mcp
+```
+
+Or, once `beart upgrade` is installed:
+
+```bash
+go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
+cargo build --release && cp target/release/beart-tui bin/
+beart upgrade --bin-dir ./bin --tui --restart-mcp
+```
+
+Release installs: re-run `deploy/install.sh` or use the same upgrade script with `--skip-build`
+after placing binaries in `bin/`.
 
 ### Verify
 
@@ -86,10 +94,11 @@ beart status
 # conn_count: 0
 # db_size_bytes: 32768
 # chain_status: ok
-# schema_version: 1
+# schema_version: 3
 ```
 
-The daemon runs as a systemd user unit with socket activation — it starts on first connection and has zero footprint when idle.
+The daemon runs as a **systemd user service** (`beart-daemon.service`). It listens on a
+Unix socket at `/run/user/$UID/local-tracker/core.sock` (created by `beartd` on startup).
 
 ### Quick health check
 
@@ -210,18 +219,28 @@ Transitions are free (any state to any state, including reopen). The blocker che
 
 ### Labels
 
-```bash
-# Create a label
-beart label create --project <project-id> --name "bug" --color "#ff5733"
-beart label create --project <project-id> --name "feature" --color "#0066cc"
+Label names are **canonical lowercase** (e.g. `bug`, not `Bug`). New projects seed a
+default set (`bug`, `feature`, `docs`, `ci`, `ops`, `cli`, `core`, `daemon`, `ipc`, `mcp`,
+`tui`) unless you pass `--no-seed-labels` on project create.
 
-# List labels
+```bash
+# Create a label (idempotent — returns existing if name_key matches)
+beart label create --project <project-id> --name "bug" --color "#ff5733"
+
+# List labels (global list dedupes by name across projects)
 beart label list
 beart label list --project <project-id>
 
-# Assign labels to an issue (via issue create/update --labels)
-# Labels are assigned by ID, comma-separated
+# Merge case-duplicate labels in a project
+beart label dedupe --project <project-id> --dry-run
+beart label dedupe --project ENG
+
+# Assign by label UUID on issue create (CLI)
+beart issue create --project <project-id> --title "Fix bug" --labels <label-id>
 ```
+
+MCP agents should use `label_names` on `create_issue` / `manage_labels` instead of
+pre-creating UUIDs. `list_issues` accepts `label_key` to filter across projects.
 
 ### Iterations
 
@@ -349,7 +368,7 @@ Launch the TUI by running `beart-tui` in your terminal. The TUI connects to the 
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left sidebar**: project/iteration/label filter tree — select to filter the list
+- **Left sidebar**: project / iteration / label filter tree — labels are deduped by name when no project is selected
 - **Center**: issue list with compact rows (key, state glyph, priority, title, assignee, labels, due, children count)
 - **Right**: detail pane for the selected issue (markdown description, sub-tasks, dependencies, recent activity, comments)
 - **Bottom**: status bar with current filter summary + quick-key hints
@@ -425,8 +444,18 @@ Quick filters with `f` followed by a key:
 | `f b` | Blocked only |
 | `f d` | Due soon |
 | `f D` | Overdue |
+| `f l` | Cycle label filter |
 | `f s` | By state (then b/t/i/r/d for each state) |
 | `f x` | Clear all filters |
+| `g a` | All issues (clears filters) |
+
+**Filter hierarchy** (sidebar clicks):
+
+1. **Label first** (no project) → shows that label across all projects
+2. **Project or iteration next** → clears the label filter and scopes to that project; pick the label again from the scoped sidebar to filter within the project
+3. **Iteration** → also sets the project from the iteration's project
+
+Empty filter results show a hint in the issue list and status bar (`f x` to clear).
 
 ### Live updates
 
@@ -536,7 +565,7 @@ See [Diagnostics & logging](#diagnostics--logging) for log locations. Quick fixe
 |---------|-------|-----|
 | `broken pipe` / `System Error: write frame` | Stale daemon connection or old `beart-mcp` process | Restart MCP server in host; run `beart doctor` |
 | Tools fail but host shows "connected" | Host cached pre-fix binary | Restart MCP server (not just window reload) |
-| `beart-mcp` is a shell script | Third-party wrapper hack | Replace with compiled binary: `go build -o ~/.local/bin/beart-mcp ./cmd/beart-mcp/` |
+| `beart-mcp` is a shell script | Third-party wrapper hack | Run `./deploy/upgrade.sh --restart-mcp` or install compiled binary |
 | `BEART_AGENT_TOKEN not set` | Missing env in host config | Add token to `env` block; run `beart mcp config --token ...` |
 | `failed to connect to daemon` | Daemon not running | `systemctl --user start beart-daemon` |
 | `Tool not found (but listed elsewhere)` | Capability deny | Token lacks permission; use `beart agent add` with appropriate `--caps` |
@@ -574,7 +603,9 @@ beart mcp tools --token bt_xxxxxxxxxx
 
 Default agents can call all 31 tools. Custom `--caps` on `beart agent add` may deny specific methods; those tools still appear in `tools/list` but return `E_CAPABILITY_DENIED` on call.
 
-**Hosts cache `tools/list`** (Cursor, Claude Code, etc.). After upgrading `beart-mcp`, rename the server entry in `mcp.json` (e.g. `beart` → `beart-local`) to force a fresh tool fetch.
+**Hosts cache `tools/list`** (Cursor, Claude Code, etc.). After upgrading, run
+`./deploy/upgrade.sh --restart-mcp` or toggle the Beart MCP server off/on in your IDE
+settings — do not rename the server entry in `mcp.json`.
 
 | Category | Tools |
 |----------|-------|
@@ -902,15 +933,16 @@ beart restore ~/.local/share/local-tracker/backups/data-<latest>.db
 ### Can't connect to daemon
 
 ```bash
-# Check if the daemon is running
-beart status
+beart doctor
 
-# Check the socket exists
-ls -la /run/user/$UID/local-tracker/core.sock
-
-# Restart
+# Restart daemon (creates socket at /run/user/$UID/local-tracker/core.sock)
 systemctl --user restart beart-daemon
+sleep 2
+beart doctor
 ```
+
+If doctor shows socket missing but systemd is active, re-run `./deploy/upgrade.sh`
+(older installs used socket activation which broke path-based dial).
 
 ### Agent can't authenticate
 
@@ -944,9 +976,9 @@ beart doctor
 # 2. Tail MCP log (set BEART_MCP_LOG in ~/.cursor/mcp.json env)
 tail -f /tmp/beart-mcp.log
 
-# 3. Rebuild and restart MCP in Cursor after upgrades
-go build -o ~/.local/bin/beart-mcp ./cmd/beart-mcp/
-# Toggle Beart MCP off/on in Cursor settings
+# 3. Upgrade and restart MCP after code changes
+./deploy/upgrade.sh --restart-mcp
+# Or toggle Beart MCP off/on in Cursor settings
 
 # 4. Verify CLI still works (isolates host vs daemon)
 beart issue list

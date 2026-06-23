@@ -104,16 +104,15 @@ See `audit-and-deletion.md §5`. Default: read-only mode on detected chain break
 
 ```ini
 [Service]
-Type=notify
-ExecStart=/usr/local/bin/beartd daemon
-SocketActivate=yes
+Type=simple
+ExecStart=%h/.local/bin/beartd daemon
 
 # Sandbox
 NoNewPrivileges=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6   # AF_INET only if upgrade-check; prefer AF_UNIX only
+RestrictAddressFamilies=AF_UNIX
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=true
+ProtectHome=false
 ReadWritePaths=%h/.local/share/local-tracker
 ReadWritePaths=%h/.config/local-tracker
 RuntimeDirectory=local-tracker
@@ -133,11 +132,13 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources @mount
 ```
 
+- Binary path is `%h/.local/bin/beartd` (user-local install); `ProtectHome=false` so
+  systemd can execute it.
 - Drops all Linux capabilities; restricts to the UDS family; writes only the data/config
   dirs; denies write+execute memory (W^X); limits syscalls to the `@system-service`
   set.
 - The runtime socket lives in `$XDG_RUNTIME_DIR/local-tracker/` via `RuntimeDirectory`
-  (0700).
+  (0700), created when `beartd` starts.
 
 ## 11. No file storage in v1 (D-22)
 

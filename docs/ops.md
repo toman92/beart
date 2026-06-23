@@ -68,12 +68,14 @@ beart audit verify                 # verify the HMAC chain (exit 0/1/2)
 beart migrate                     # run pending migrations (also auto at startup)
 beart config show                 # print effective config (secrets redacted)
 beart config validate             # validate config.toml, exit 1 on error
+beart doctor                      # health check: config, db, socket, daemon, binaries
+beart upgrade --bin-dir <path>    # install/replace binaries (safe while beart-mcp runs)
 beart upgrade check               # check GitHub for newer release (off-by-default opt-in)
 
 # thin CRUD subcommands (use user token; for scripting)
 beart issue create|list|get|update|state|delete|restore ...
 beart project create|list|get|update|delete|restore ...
-beart label create|list|assign|unassign ...
+beart label create|list|assign|unassign|dedupe ...
 beart iteration create|list|delete ...
 beart search "<query>"
 beart activity list [--issue <key>] [--limit N] [--cursor <activity-id>]
@@ -167,7 +169,13 @@ keep method additions **additive** (new optional fields) so older clients keep w
 
 ### Updates
 
-- Manual: replace binary + `systemctl --user restart beart-daemon`.
+- **Development / git checkout**: `./deploy/upgrade.sh [--tui] [--restart-mcp]` — builds,
+  unlink-and-replaces binaries in `~/.local/bin`, disables legacy socket activation,
+  restarts the daemon, optionally kills stale `beart-mcp`, runs `beart doctor`.
+- **Installed CLI**: `beart upgrade --bin-dir ./bin [--tui] [--restart-mcp]` after building
+  into a directory.
+- **Release install**: re-run `deploy/install.sh` (same safe install path).
+- Manual fallback: stop daemon, replace binaries, `systemctl --user start beart-daemon`.
 - Migrations auto-run forward-only on restart (D-08) and **compose across any version
   jump** (all pending migrations run in order) — so v0.1 → v0.5 just works.
 - Downgrade unsupported (restore from backup).
@@ -176,10 +184,12 @@ keep method additions **additive** (new optional fields) so older clients keep w
 
 ## 7. systemd unit (D-22)
 
-`deploy/systemd/beart-daemon.service` — socket-activated user unit with the sandboxing
-directives in `security.md §10`. `ListenStream=` provides the UDS fd; the daemon binds +
-accepts on activation. `Type=notify` so systemd knows when it's ready; auto-restart on
-crash (`Restart=on-failure`).
+`deploy/systemd/beart-daemon.service` — user unit with sandboxing directives in
+`security.md §10`. The daemon binds the UDS at
+`$XDG_RUNTIME_DIR/local-tracker/core.sock` on startup (`RuntimeDirectory=local-tracker`).
+Start with `systemctl --user enable --now beart-daemon` (not socket activation — legacy
+`beart-daemon.socket` is disabled on upgrade). `Type=simple`; auto-restart on crash
+(`Restart=on-failure`).
 
 ## 8. Migrations (D-08)
 
