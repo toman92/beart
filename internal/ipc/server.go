@@ -24,47 +24,33 @@ type Server struct {
 }
 
 func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limits Limits) (*Server, error) {
-	var listener net.Listener
-	var err error
+	// Always bind socketPath directly. Systemd socket activation (LISTEN_FDS) hands
+	// off a listener whose filesystem path is unlinked, so beart/MCP/TUI cannot dial
+	// by path even though ss shows a listener.
 
-	listenFds := os.Getenv("LISTEN_FDS")
-	if listenFds != "" && listenFds != "0" {
-		f := os.NewFile(3, "systemd-socket")
-		if f != nil {
-			listener, err = net.FileListener(f)
-			f.Close()
+	// Before removing the existing socket, probe it to see if another daemon is
+	// already listening. This is a defence-in-depth guard on top of the PID lock.
+	if _, statErr := os.Stat(socketPath); statErr == nil {
+		probeConn, dialErr := net.DialTimeout("unix", socketPath, 500*time.Millisecond)
+		if dialErr == nil {
+			probeConn.Close()
+			return nil, fmt.Errorf(
+				"another process is already listening on %s; "+
+					"refusing to start a second daemon", socketPath,
+			)
 		}
 	}
 
-	if listener == nil {
-		// Before removing the existing socket, probe it to see if another
-		// daemon is already listening. This is a defence-in-depth guard on top
-		// of the PID lock — it prevents socket hijacking even if the lock is
-		// somehow bypassed.
-		if _, statErr := os.Stat(socketPath); statErr == nil {
-			probeConn, dialErr := net.DialTimeout("unix", socketPath, 500*time.Millisecond)
-			if dialErr == nil {
-				// Something is actively listening on this socket.
-				probeConn.Close()
-				return nil, fmt.Errorf(
-					"another process is already listening on %s; "+
-						"refusing to start a second daemon", socketPath,
-				)
-			}
-			// Nobody is listening → stale socket file from a crash. Safe to remove.
-		}
-
-		if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-		listener, err = net.Listen("unix", socketPath)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.Chmod(socketPath, 0600); err != nil {
-			listener.Close()
-			return nil, err
-		}
+	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socketPath, 0600); err != nil {
+		listener.Close()
+		return nil, err
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
