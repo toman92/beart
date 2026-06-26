@@ -13,7 +13,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(area);
 
     let main_area = chunks[0];
@@ -27,9 +27,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             }
         }
         View::Activity => {
+            let sw = sidebar_width(main_area.width);
             let main_chunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Length(28), Constraint::Min(1)])
+                .constraints([Constraint::Length(sw), Constraint::Min(1)])
                 .split(main_area);
 
             render_sidebar(frame, main_chunks[0], app);
@@ -56,14 +57,39 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     }
 }
 
-fn render_three_pane(frame: &mut Frame, main_area: Rect, app: &mut App) {
-    let main_chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
+fn sidebar_width(total_width: u16) -> u16 {
+    match total_width {
+        w if w < 70 => 14,
+        w if w < 100 => 20,
+        _ => 28,
+    }
+}
+
+fn three_pane_constraints(total_width: u16) -> [Constraint; 3] {
+    let sw = sidebar_width(total_width);
+    match total_width {
+        w if w < 80 => [
+            Constraint::Length(sw),
+            Constraint::Min(10),
+            Constraint::Min(10),
+        ],
+        w if w < 120 => [
+            Constraint::Length(sw),
+            Constraint::Min(16),
+            Constraint::Min(20),
+        ],
+        _ => [
             Constraint::Length(28),
             Constraint::Min(30),
             Constraint::Min(40),
-        ])
+        ],
+    }
+}
+
+fn render_three_pane(frame: &mut Frame, main_area: Rect, app: &mut App) {
+    let main_chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(three_pane_constraints(main_area.width))
         .split(main_area);
 
     render_sidebar(frame, main_chunks[0], app);
@@ -177,6 +203,8 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
             app.format_sort_label()
         )
     };
+    let title_max = area.width.saturating_sub(2) as usize;
+    let title = truncate_with_ellipsis(&title, title_max.max(1));
 
     let inner_width = area.width.saturating_sub(2) as usize;
 
@@ -540,7 +568,122 @@ fn label_color(color: &str) -> Color {
     }
 }
 
-pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
+fn text_width(text: &str) -> usize {
+    text.chars().count()
+}
+
+fn truncate_with_ellipsis(text: &str, max_len: usize) -> String {
+    let char_count = text_width(text);
+    if char_count <= max_len {
+        return text.to_string();
+    }
+    if max_len <= 1 {
+        return "…".to_string();
+    }
+    let truncated: String = text.chars().take(max_len.saturating_sub(1)).collect();
+    format!("{truncated}…")
+}
+
+/// Scroll `text` through a fixed-width window (marquee).
+fn marquee_slice(text: &str, width: usize, offset: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if text_width(text) <= width {
+        return text.to_string();
+    }
+    let gap = "   ";
+    let period = text_width(text) + text_width(gap);
+    let start = if period == 0 {
+        0
+    } else {
+        (offset / 2) % period
+    };
+    let looped: String = text
+        .chars()
+        .chain(gap.chars())
+        .chain(text.chars())
+        .collect();
+    looped.chars().skip(start).take(width).collect()
+}
+
+fn compose_status_line(
+    summary: &str,
+    compact: &str,
+    hint_groups: &[&str],
+    width: usize,
+    marquee_offset: usize,
+) -> (String, bool) {
+    if width == 0 {
+        return (String::new(), false);
+    }
+    let sep = " | ";
+    let all_hints = hint_groups.join(sep);
+
+    let full = if all_hints.is_empty() {
+        summary.to_string()
+    } else {
+        format!("{summary}{sep}{all_hints}")
+    };
+    if text_width(&full) <= width {
+        return (full, false);
+    }
+
+    let compact_line = if all_hints.is_empty() {
+        compact.to_string()
+    } else {
+        format!("{compact}{sep}{all_hints}")
+    };
+    if text_width(&compact_line) <= width {
+        return (compact_line, false);
+    }
+
+    // Entire status line scrolls as one unit (summary + hints).
+    let scroll = if text_width(&full) >= text_width(&compact_line) {
+        full
+    } else {
+        compact_line
+    };
+    (
+        marquee_slice(&scroll, width, marquee_offset),
+        text_width(&scroll) > width,
+    )
+}
+
+fn build_compact_summary(app: &App) -> String {
+    let view = match app.view {
+        View::AllIssues => "All",
+        View::Project => "Prj",
+        View::Iteration => "Itr",
+        View::Board => "Brd",
+        View::Backlog => "Bkl",
+        View::Mine => "Mine",
+        View::Blocked => "Blk",
+        View::Search => "Srch",
+        View::Activity => "Act",
+    };
+    format!(" {view}·{}", app.issues.len())
+}
+
+fn status_hint_groups(view: View) -> &'static [&'static str] {
+    match view {
+        View::Board => &[
+            "? help · q quit · s state",
+            "h/l column · {/} move · j/k scroll",
+        ],
+        View::Activity => &[
+            "? help · q quit · j/k scroll",
+            "] load more",
+        ],
+        _ => &[
+            "? help · q quit · s state · u undo",
+            "a assign · l label · p priority · n new",
+            "] more · / search · r refresh",
+        ],
+    }
+}
+
+fn build_status_summary(app: &App) -> String {
     let view_name = match app.view {
         View::AllIssues => "All",
         View::Project => "Project",
@@ -553,27 +696,37 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         View::Activity => "Activity",
     };
 
-    let mut status_text = format!(" {} · {} issues", view_name, app.issues.len());
+    let mut summary = format!(" {view_name} · {} issues", app.issues.len());
     if let Some(filter) = app.format_active_filters() {
-        status_text = format!(" {} · {}", filter, status_text);
+        summary = format!(" {filter} ·{summary}");
     }
     if app.view != View::Board && app.view != View::Activity {
-        status_text.push_str(&format!(" · {}", app.format_sort_label()));
+        summary.push_str(&format!(" · {}", app.format_sort_label()));
     }
-    if app.view == View::Board {
-        status_text.push_str(" | h/l column · {/} move issue · s/S state · j/k scroll");
-    } else {
-        status_text.push_str(" | [u]ndo [s]tate [a]ssign [l]abel [p]riority [n]ew [?]help [q]uit");
-    }
+    summary
+}
+
+pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &mut App) {
+    let width = area.width as usize;
+    let summary = build_status_summary(app);
+    let compact = build_compact_summary(app);
+    let hints = status_hint_groups(app.view);
+
+    let (mut status_text, marquee) =
+        compose_status_line(&summary, &compact, hints, width, app.status_marquee_offset);
 
     if let Some((ref msg, _when)) = app.status_message {
-        status_text = format!(" {} | {}", msg, status_text);
+        let prefixed = format!(" {msg} | {status_text}");
+        if text_width(&prefixed) <= width {
+            status_text = prefixed;
+        } else {
+            let short_msg = truncate_with_ellipsis(msg, 24.min(width / 3));
+            let retry = format!(" {short_msg} | {status_text}");
+            if text_width(&retry) <= width {
+                status_text = retry;
+            }
+        }
     }
-
-    let style = Style::default()
-        .fg(Color::White)
-        .bg(Color::DarkGray)
-        .add_modifier(Modifier::BOLD);
 
     let notification_indicators: String = app
         .notifications
@@ -584,8 +737,18 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         .collect();
 
     if !notification_indicators.is_empty() {
-        status_text.push_str(&notification_indicators);
+        let with_notif = format!("{status_text}{notification_indicators}");
+        if text_width(&with_notif) <= width {
+            status_text = with_notif;
+        }
     }
+
+    app.status_marquee_active = marquee && width > 0;
+
+    let style = Style::default()
+        .fg(Color::White)
+        .bg(Color::DarkGray)
+        .add_modifier(Modifier::BOLD);
 
     let paragraph = Paragraph::new(Line::from(Span::styled(status_text, style)));
     frame.render_widget(paragraph, area);
@@ -1163,5 +1326,55 @@ mod wrap_tests {
             wrap_text("abcdefghijklmnop", 5),
             vec!["abcde", "fghij", "klmno", "p"]
         );
+    }
+
+    #[test]
+    fn status_bar_fits_at_80_cols() {
+        use super::{compose_status_line, status_hint_groups, text_width};
+        use crate::app::View;
+        let summary = " All · 42 issues · sort: workflow asc";
+        let compact = " All·42";
+        let hints = status_hint_groups(View::AllIssues);
+        let (line, marquee) = compose_status_line(summary, compact, hints, 120, 0);
+        assert!(text_width(&line) <= 120, "line width {}: {line}", text_width(&line));
+        assert!(!marquee);
+    }
+
+    #[test]
+    fn status_bar_marquees_entire_line_when_narrow() {
+        use super::{compose_status_line, status_hint_groups, text_width};
+        use crate::app::View;
+        let summary = " All · 42 issues · sort: workflow asc";
+        let compact = " All·42";
+        let hints = status_hint_groups(View::AllIssues);
+        let (a, ma) = compose_status_line(summary, compact, hints, 40, 0);
+        let (b, mb) = compose_status_line(summary, compact, hints, 40, 6);
+        assert!(text_width(&a) <= 40);
+        assert!(ma);
+        assert!(mb);
+        assert_ne!(a, b, "marquee should advance: {a} vs {b}");
+    }
+
+    #[test]
+    fn status_bar_tiers_on_narrow_terminal() {
+        use super::{compose_status_line, status_hint_groups, text_width};
+        use crate::app::View;
+        let summary = " All · 42 issues · sort: workflow asc";
+        let compact = " All·42";
+        let hints = status_hint_groups(View::AllIssues);
+        let (line, marquee) = compose_status_line(summary, compact, hints, 50, 0);
+        assert!(text_width(&line) <= 50, "line width {}: {line}", text_width(&line));
+        assert!(marquee);
+        assert!(line.contains("help") || line.contains("state"));
+    }
+
+    #[test]
+    fn status_bar_marquee_advances() {
+        use super::marquee_slice;
+        let text = "abcdefghijklmnopqrstuvwxyz";
+        let a = marquee_slice(text, 10, 0);
+        let b = marquee_slice(text, 10, 4);
+        assert_ne!(a, b);
+        assert_eq!(a.chars().count(), 10);
     }
 }
