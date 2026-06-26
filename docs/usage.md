@@ -449,6 +449,8 @@ Quick filters with `f` followed by a key:
 | `f x` | Clear all filters |
 | `g a` | All issues (clears filters) |
 
+**Default list order:** issues are sorted by workflow importance (`review` → `in_progress` → `todo` → `backlog` → `done`). Use `o w` to restore workflow sort; `o u`/`o c`/etc. for other fields; `O` toggles direction.
+
 **Filter hierarchy** (sidebar clicks):
 
 1. **Label first** (no project) → shows that label across all projects

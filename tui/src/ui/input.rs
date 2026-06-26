@@ -350,6 +350,7 @@ fn handle_create_issue_modal_key(app: &mut App, key: KeyEvent) -> InputResult {
 
 pub fn handle_o_leader(app: &mut App, key: KeyEvent) -> bool {
     let field = match key.code {
+        KeyCode::Char('w') => "state_importance",
         KeyCode::Char('u') => "updated_at",
         KeyCode::Char('c') => "created_at",
         KeyCode::Char('p') => "priority",
