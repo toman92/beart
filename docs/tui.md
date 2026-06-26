@@ -124,6 +124,10 @@ Change issue list sort (session-persisted):
 - `O` (shift) — toggle asc/desc
 - `u` or `Ctrl-z` — undo last state change (session stack, up to 32)
 
+## Status bar (small terminals)
+
+The bottom bar always shows the current view, filter summary, and sort mode. Key hints are included when space allows. On narrow terminals, the **entire status line** (summary + hints) scrolls as one unit so nothing is clipped off-screen — full keymap remains in `?` help.
+
 Current sort is shown in the issue list header and status bar.
 
 ## 7. Quick filters (1-2 keys via `f`)

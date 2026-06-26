@@ -208,6 +208,10 @@ pub struct App {
 
     undo_stack: Vec<UndoAction>,
 
+    /// Marquee scroll offset for status-bar key hints when the terminal is narrow.
+    pub status_marquee_offset: usize,
+    pub status_marquee_active: bool,
+
     pub modal: Modal,
 
     pub last_refresh: Instant,
@@ -394,6 +398,9 @@ impl App {
             issue_sort_desc: false,
 
             undo_stack: Vec::new(),
+
+            status_marquee_offset: 0,
+            status_marquee_active: false,
 
             modal: Modal::None,
 
@@ -830,6 +837,12 @@ impl App {
         self.update_issue_state(&issue, next);
         if self.view == View::Board {
             self.clamp_board_selection_after_change(self.board_column);
+        }
+    }
+
+    pub fn tick_status_bar(&mut self) {
+        if self.status_marquee_active {
+            self.status_marquee_offset = self.status_marquee_offset.wrapping_add(1);
         }
     }
 

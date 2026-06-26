@@ -179,6 +179,7 @@ fn run_event_loop(
 
         if last_tick.elapsed() >= tick_rate {
             *last_tick = Instant::now();
+            app.tick_status_bar();
             app.notifications.retain(|t| t.created_at.elapsed() < Duration::from_secs(5));
             if let Some((ref _msg, when)) = app.status_message {
                 if when.elapsed() > Duration::from_secs(10) {
