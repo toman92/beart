@@ -26,6 +26,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
         return InputResult::Handled;
     }
 
+    if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('z') {
+        app.undo_last_action();
+        return InputResult::Handled;
+    }
+
     match key.code {
         KeyCode::Char('q') => return InputResult::Quit,
         KeyCode::Char('?') => {
@@ -253,6 +258,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
         }
         KeyCode::Char('n') => {
             app.open_create_issue_modal();
+        }
+        KeyCode::Char('u') => {
+            app.undo_last_action();
         }
         KeyCode::Char('s') => {
             app.cycle_selected_issue_state(false);

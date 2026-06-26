@@ -122,6 +122,7 @@ Change issue list sort (session-persisted):
 - **Default:** `workflow` (`state_importance`) — review → in_progress → todo → backlog → done (done always last); within each state, `updated_at desc`
 - `o w` — workflow (state importance) · `o u` — updated_at · `o c` — created_at · `o p` — priority · `o d` — due_date · `o k` — sequence_number
 - `O` (shift) — toggle asc/desc
+- `u` or `Ctrl-z` — undo last state change (session stack, up to 32)
 
 Current sort is shown in the issue list header and status bar.
 
