@@ -563,7 +563,7 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
     if app.view == View::Board {
         status_text.push_str(" | h/l column · {/} move issue · s/S state · j/k scroll");
     } else {
-        status_text.push_str(" | [n]ew [s]tate [a]ssign [l]abel [p]riority [d]ue [c]omment [x]del [/]search [r]efresh [q]uit");
+        status_text.push_str(" | [u]ndo [s]tate [a]ssign [l]abel [p]riority [n]ew [?]help [q]uit");
     }
 
     if let Some((ref msg, _when)) = app.status_message {
@@ -814,6 +814,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         section("Issue list actions"),
         item("]", "Load more issues (when available)"),
         item("s / S", "Cycle issue state forward / backward"),
+        item("u / Ctrl-z", "Undo last state change"),
         item("a", "Cycle assignee (unassigned → me)"),
         item("l", "Toggle label on issue (cycles project labels)"),
         item("p", "Cycle priority"),

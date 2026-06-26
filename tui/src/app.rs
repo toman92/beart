@@ -80,6 +80,17 @@ impl Modal {
 }
 
 pub const BOARD_COLUMN_COUNT: usize = 5;
+const UNDO_STACK_LIMIT: usize = 32;
+
+#[derive(Debug, Clone)]
+enum UndoAction {
+    State {
+        issue_id: String,
+        issue_key: String,
+        previous_state: String,
+        applied_state: String,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct NotificationToast {
@@ -194,6 +205,8 @@ pub struct App {
 
     pub issue_sort: String,
     pub issue_sort_desc: bool,
+
+    undo_stack: Vec<UndoAction>,
 
     pub modal: Modal,
 
@@ -379,6 +392,8 @@ impl App {
 
             issue_sort: "state_importance".into(),
             issue_sort_desc: false,
+
+            undo_stack: Vec::new(),
 
             modal: Modal::None,
 
@@ -819,6 +834,72 @@ impl App {
     }
 
     pub fn update_issue_state(&mut self, issue: &proto::Issue, new_state: &str) {
+        self.update_issue_state_inner(issue, new_state, true);
+    }
+
+    fn push_undo_state(&mut self, issue: &proto::Issue, previous_state: &str, applied_state: &str) {
+        if previous_state == applied_state {
+            return;
+        }
+        self.undo_stack.push(UndoAction::State {
+            issue_id: issue.id.clone(),
+            issue_key: issue.issue_key.clone(),
+            previous_state: previous_state.to_string(),
+            applied_state: applied_state.to_string(),
+        });
+        if self.undo_stack.len() > UNDO_STACK_LIMIT {
+            let drop = self.undo_stack.len() - UNDO_STACK_LIMIT;
+            self.undo_stack.drain(0..drop);
+        }
+    }
+
+    fn fetch_issue_by_id(&mut self, issue_id: &str) -> Result<proto::Issue> {
+        let params = proto::IssueGetParams {
+            issue_id: issue_id.to_string(),
+        };
+        let params_value = serde_json::to_value(params)?;
+        let result: proto::IssueGetResult = self
+            .client
+            .call_typed(proto::METHOD_ISSUE_GET, Some(params_value))?;
+        Ok(result.issue)
+    }
+
+    pub fn undo_last_action(&mut self) {
+        let Some(action) = self.undo_stack.pop() else {
+            self.set_status("Nothing to undo".into());
+            return;
+        };
+        match action {
+            UndoAction::State {
+                issue_id,
+                issue_key,
+                previous_state,
+                applied_state,
+            } => {
+                let issue = match self.issues.iter().find(|i| i.id == issue_id).cloned() {
+                    Some(issue) => issue,
+                    None => match self.fetch_issue_by_id(&issue_id) {
+                        Ok(issue) => issue,
+                        Err(e) => {
+                            self.handle_client_error("fetch issue for undo", e);
+                            return;
+                        }
+                    },
+                };
+                self.update_issue_state_inner(&issue, &previous_state, false);
+                self.set_status(format!(
+                    "Undid: {issue_key} {applied_state} → {previous_state}"
+                ));
+            }
+        }
+    }
+
+    fn update_issue_state_inner(
+        &mut self,
+        issue: &proto::Issue,
+        new_state: &str,
+        record_undo: bool,
+    ) {
         if self.connection_lost && !self.try_reconnect_quiet() {
             return;
         }
@@ -838,6 +919,9 @@ impl App {
                         let msg = format_state_update_error(&err, issue, new_state);
                         self.set_status(msg);
                     } else {
+                        if record_undo {
+                            self.push_undo_state(issue, &issue.state, new_state);
+                        }
                         self.set_status(format!("{} → {}", issue.issue_key, new_state));
                         if let Err(e) = self.fetch_all_issues() {
                             self.handle_client_error("refresh issues", e);
