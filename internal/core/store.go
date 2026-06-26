@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/toman92/beart/internal/proto"
@@ -299,19 +300,28 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 		limit = 50
 	}
 	allowedSorts := map[string]bool{
-        "updated_at": true, "created_at": true, "title": true,
-        "state": true, "priority": true, "sequence_number": true, "due_date": true,
+		"updated_at": true, "created_at": true, "title": true,
+		"state": true, "state_importance": true, "priority": true, "sequence_number": true, "due_date": true,
 	}
 	if sort == "" {
 		sort = "updated_at"
 	} else if !allowedSorts[sort] {
 		sort = "updated_at"
 	}
+	order = strings.ToUpper(order)
 	allowedOrders := map[string]bool{"ASC": true, "DESC": true}
 	if order == "" {
-		order = "DESC"
+		if sort == "state_importance" {
+			order = "ASC"
+		} else {
+			order = "DESC"
+		}
 	} else if !allowedOrders[order] {
-		order = "DESC"
+		if sort == "state_importance" {
+			order = "ASC"
+		} else {
+			order = "DESC"
+		}
 	}
 	var whereClauses []string
 	var args []interface{}
@@ -392,16 +402,13 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 	}
 
 	if cursor != "" {
-		op := "<"
-		if order == "ASC" {
-			op = ">"
-		}
-		where += fmt.Sprintf(" AND (i.%s, i.sequence_number) %s (SELECT %s, sequence_number FROM issues WHERE id = ?)", sort, op, sort)
-		args = append(args, cursor)
+		cursorClause, cursorArgs := issueListCursorWhere(sort, order, cursor)
+		where += cursorClause
+		args = append(args, cursorArgs...)
 	}
 
 	query := fmt.Sprintf(`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at
-		FROM issues i%s ORDER BY i.%s %s, i.sequence_number %s LIMIT ?`, where, sort, order, order)
+		FROM issues i%s ORDER BY %s LIMIT ?`, where, issueListOrderBy(sort, order))
 	args = append(args, limit+1)
 
 	rows, err := q.Query(query, args...)

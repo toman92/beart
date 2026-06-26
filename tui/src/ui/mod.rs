@@ -820,7 +820,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("d", "Set due date (modal)"),
         item("c", "Add comment (modal)"),
         item("x", "Delete issue (confirm)"),
-        item("o u/c/p/d/k", "Sort by updated/created/priority/due/key"),
+        item("o w/u/c/p/d/k", "Sort by workflow/updated/created/priority/due/key"),
         item("O", "Toggle sort asc/desc"),
         item("n", "Create issue (modal: Tab fields, Enter submit)"),
         Line::from(""),

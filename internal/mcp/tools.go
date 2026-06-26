@@ -531,7 +531,7 @@ func listIssuesTool() *RegisteredTool {
 				"properties": map[string]any{
 					"limit":        map[string]any{"type": "number", "description": "Max results (default 50, max 200)"},
 					"cursor":       map[string]any{"type": "string", "description": "Pagination cursor"},
-					"sort":         map[string]any{"type": "string", "description": "Sort field: updated_at, created_at, priority, due_date"},
+					"sort":         map[string]any{"type": "string", "description": "Sort field: state_importance, updated_at, created_at, priority, due_date, sequence_number"},
 					"order":        map[string]any{"type": "string", "description": "Sort order: asc or desc"},
 					"project_id":   map[string]any{"type": "string", "description": "Filter by project UUID"},
 					"state":        map[string]any{"type": "string", "description": "Filter by state: backlog, todo, in_progress, review, done"},

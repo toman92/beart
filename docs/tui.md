@@ -119,7 +119,8 @@ The **Board** view uses the **full terminal width** for kanban columns (no sideb
 ## 6. Sort order (`o` leader)
 
 Change issue list sort (session-persisted):
-- `o u` — updated_at · `o c` — created_at (default) · `o p` — priority · `o d` — due_date · `o k` — sequence_number
+- **Default:** `workflow` (`state_importance`) — review → in_progress → todo → backlog → done (done always last); within each state, `updated_at desc`
+- `o w` — workflow (state importance) · `o u` — updated_at · `o c` — created_at · `o p` — priority · `o d` — due_date · `o k` — sequence_number
 - `O` (shift) — toggle asc/desc
 
 Current sort is shown in the issue list header and status bar.

@@ -377,8 +377,8 @@ impl App {
 
             forbid_done_to_backlog: true,
 
-            issue_sort: "created_at".into(),
-            issue_sort_desc: true,
+            issue_sort: "state_importance".into(),
+            issue_sort_desc: false,
 
             modal: Modal::None,
 
@@ -873,12 +873,20 @@ impl App {
     }
 
     pub fn format_sort_label(&self) -> String {
+        let field = if self.issue_sort == "state_importance" {
+            "workflow"
+        } else {
+            self.issue_sort.as_str()
+        };
         let dir = if self.issue_sort_desc { "desc" } else { "asc" };
-        format!("sort: {} {dir}", self.issue_sort)
+        format!("sort: {field} {dir}")
     }
 
     pub fn set_issue_sort_field(&mut self, field: &str) {
         self.issue_sort = field.to_string();
+        if field == "state_importance" {
+            self.issue_sort_desc = false;
+        }
         self.set_status(format!("Sort: {} {}", field, if self.issue_sort_desc { "desc" } else { "asc" }));
         self.apply_filter_and_refetch();
     }
