@@ -30,6 +30,7 @@ var readMethods = map[string]bool{
 	proto.MethodIterationGet:         true,
 	proto.MethodIterationList:        true,
 	proto.MethodAgentList:            true,
+	proto.MethodUserList:             true,
 }
 
 func isReadMethod(method string) bool {
