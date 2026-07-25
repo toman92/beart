@@ -22,6 +22,7 @@ import (
 )
 
 func TestTLSServer_HelloCreateListAuditActor(t *testing.T) {
+	// BRT-99: TLS mutation + audit attribution on server chain.
 	dir := t.TempDir()
 	certFile, keyFile := writeTestCert(t, dir)
 
@@ -133,6 +134,119 @@ func TestTLSServer_HelloCreateListAuditActor(t *testing.T) {
 			t.Fatalf("Serve exited: %v", err)
 		}
 	default:
+	}
+}
+
+// BRT-99: protocol version negotiation still enforced on TLS clients.
+func TestTLSServer_ProtocolVersionRejected(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := writeTestCert(t, dir)
+	srv, tokens, err := server.NewForTest(server.Config{
+		ListenAddr:  "127.0.0.1:0",
+		DataDir:     filepath.Join(dir, "data"),
+		TenantID:    "default",
+		TLSCertFile: certFile,
+		TLSKeyFile:  keyFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+	go func() { _ = srv.Serve() }()
+
+	roots := x509.NewCertPool()
+	certPEM, _ := os.ReadFile(certFile)
+	roots.AppendCertsFromPEM(certPEM)
+	dialCfg := client.DialConfig{
+		Network: client.NetworkTLS,
+		Address: srv.Addr(),
+		TLSConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			RootCAs:    roots,
+			ServerName: "localhost",
+		},
+		Timeout: 5 * time.Second,
+	}
+
+	_, err = client.NewClientDialProtocol(dialCfg, tokens.AgentToken, 999)
+	if err == nil {
+		t.Fatal("expected unsupported protocol version error")
+	}
+}
+
+// BRT-100: stopping the server yields a clean client error (no hang beyond dial/request timeout).
+func TestTLSServer_ShutdownMidFlightCleanError(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := writeTestCert(t, dir)
+	srv, tokens, err := server.NewForTest(server.Config{
+		ListenAddr:  "127.0.0.1:0",
+		DataDir:     filepath.Join(dir, "data"),
+		TenantID:    "default",
+		TLSCertFile: certFile,
+		TLSKeyFile:  keyFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve() }()
+
+	roots := x509.NewCertPool()
+	certPEM, _ := os.ReadFile(certFile)
+	roots.AppendCertsFromPEM(certPEM)
+	dialCfg := client.DialConfig{
+		Network: client.NetworkTLS,
+		Address: srv.Addr(),
+		TLSConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			RootCAs:    roots,
+			ServerName: "localhost",
+		},
+		Timeout: 2 * time.Second,
+	}
+
+	cl, err := client.NewClientDial(dialCfg, tokens.AgentToken)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+	cl.Close()
+
+	deadline := time.Now().Add(3 * time.Second)
+	var dialErr error
+	for time.Now().Before(deadline) {
+		_, dialErr = client.NewClientDial(dialCfg, tokens.AgentToken)
+		if dialErr != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if dialErr == nil {
+		t.Fatal("expected dial error after server shutdown")
+	}
+}
+
+// BRT-100: personal unix path remains independent of a remote TLS server instance.
+func TestPersonalUnixUnaffectedByRemoteServerPresence(t *testing.T) {
+	// Documented guarantee: machines with a personal dataset keep using UDS when
+	// BEART_REMOTE is unset. DialConfigFromEnv without BEART_REMOTE must select unix.
+	t.Setenv("BEART_REMOTE", "")
+	t.Setenv("BEART_SOCKET_PATH", "/tmp/beart-personal-brt100.sock")
+	cfg, err := client.DialConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Network != client.NetworkUnix {
+		t.Fatalf("network=%s", cfg.Network)
+	}
+	if cfg.Address != "/tmp/beart-personal-brt100.sock" {
+		t.Fatalf("address=%s", cfg.Address)
 	}
 }
 

@@ -843,7 +843,13 @@ Print a ready-to-paste MCP host snippet:
 ```bash
 beart mcp config --token bt_xxxxxxxxxx              # Cursor / Claude (mcpServers)
 beart mcp config --token bt_xxxxxxxxxx --format kilo  # Kilo Code (kilo.jsonc)
+# Connected mode (cloud agents / second laptop):
+beart mcp config --token bt_AGENT… --remote tls://beart.example:8443
 ```
+
+Personal mode sets `BEART_SOCKET_PATH`. Connected mode sets `BEART_REMOTE` and omits the
+socket. Use a dedicated agent token only — never bootstrap-user / personal user tokens in
+cloud MCP. Full guide: [cloud/09-cloud-agents.md](cloud/09-cloud-agents.md).
 
 ### Daemon logs (journald)
 

@@ -35,6 +35,7 @@ func handleMcpConfig(args []string, jsonOut bool) {
 	fs := flag.NewFlagSet("mcp config", flag.ContinueOnError)
 	token := fs.String("token", "", "agent token (bt_...); required unless BEART_AGENT_TOKEN is set")
 	format := fs.String("format", "cursor", "Output format: cursor (mcpServers) or kilo (kilo.jsonc mcp key)")
+	remote := fs.String("remote", "", "connected-mode URL (tls://host:port); default BEART_REMOTE env")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -42,9 +43,12 @@ func handleMcpConfig(args []string, jsonOut bool) {
 		*token = os.Getenv("BEART_AGENT_TOKEN")
 	}
 	if *token == "" {
-		fmt.Fprintln(os.Stderr, "usage: beart mcp config --token <bt_...> [--format cursor|kilo]")
-		fmt.Fprintln(os.Stderr, "Mint a token with: beart agent add <name>")
+		fmt.Fprintln(os.Stderr, "usage: beart mcp config --token <bt_...> [--remote tls://host:8443] [--format cursor|kilo]")
+		fmt.Fprintln(os.Stderr, "Mint a server agent with: BEART_REMOTE=tls://… BEART_AGENT_TOKEN=<user> beart agent add cursor-cloud")
 		os.Exit(2)
+	}
+	if *remote == "" {
+		*remote = strings.TrimSpace(os.Getenv("BEART_REMOTE"))
 	}
 
 	socketPath := defaultSocketPath()
@@ -52,7 +56,7 @@ func handleMcpConfig(args []string, jsonOut bool) {
 		socketPath = cfg.Daemon.SocketPath
 	}
 
-	cfg := buildMCPConfig(strings.ToLower(*format), resolveBeartMCPPath(), *token, socketPath)
+	cfg := buildMCPConfig(strings.ToLower(*format), resolveBeartMCPPath(), *token, socketPath, *remote)
 	if jsonOut {
 		printJSON(cfg)
 		return
@@ -65,6 +69,10 @@ func handleMcpConfig(args []string, jsonOut bool) {
 	}
 	fmt.Println(string(out))
 	fmt.Println()
+	if *remote != "" {
+		fmt.Println("SECURITY: This config targets beart-server (connected mode). Use a dedicated agent token only.")
+		fmt.Println("Never put your personal user token (or bootstrap-user.token) in cloud MCP / CI env.")
+	}
 	switch strings.ToLower(*format) {
 	case "kilo":
 		fmt.Println("Add the \"beart\" entry under the top-level \"mcp\" key in ~/.config/kilo/kilo.jsonc or project .kilo/kilo.jsonc.")
@@ -141,37 +149,44 @@ func handleMcpTools(args []string, jsonOut bool) {
 	fmt.Println("After upgrading beart-mcp, rename the MCP server in mcp.json to force hosts to refresh tools/list.")
 }
 
-func buildMCPConfig(format, command, token, socketPath string) map[string]any {
+func buildMCPConfig(format, command, token, socketPath, remote string) map[string]any {
+	env := mcpEnv(token, socketPath, remote)
 	switch format {
 	case "kilo":
 		return map[string]any{
 			"mcp": map[string]any{
 				"beart": map[string]any{
-					"type":    "local",
-					"command": []string{command},
-					"environment": map[string]string{
-						"BEART_AGENT_TOKEN": token,
-						"BEART_SOCKET_PATH": socketPath,
-					},
-					"enabled": true,
-					"timeout": 10000,
+					"type":        "local",
+					"command":     []string{command},
+					"environment": env,
+					"enabled":     true,
+					"timeout":     10000,
 				},
 			},
 		}
 	default:
-		return mcpHostConfig(command, token, socketPath)
+		return mcpHostConfig(command, token, socketPath, remote)
 	}
 }
 
-func mcpHostConfig(command, token, socketPath string) map[string]any {
+func mcpEnv(token, socketPath, remote string) map[string]string {
+	env := map[string]string{
+		"BEART_AGENT_TOKEN": token,
+	}
+	if remote != "" {
+		env["BEART_REMOTE"] = remote
+		return env
+	}
+	env["BEART_SOCKET_PATH"] = socketPath
+	return env
+}
+
+func mcpHostConfig(command, token, socketPath, remote string) map[string]any {
 	return map[string]any{
 		"mcpServers": map[string]any{
 			"beart": map[string]any{
 				"command": command,
-				"env": map[string]string{
-					"BEART_AGENT_TOKEN": token,
-					"BEART_SOCKET_PATH": socketPath,
-				},
+				"env":     mcpEnv(token, socketPath, remote),
 			},
 		},
 	}
@@ -182,10 +197,15 @@ func printMCPConfigHint(token string) {
 	if cfg, err := loadConfig(); err == nil && cfg.Daemon.SocketPath != "" {
 		socketPath = cfg.Daemon.SocketPath
 	}
+	remote := strings.TrimSpace(os.Getenv("BEART_REMOTE"))
 	fmt.Println("MCP host config (add to your agent's mcpServers):")
-	out, _ := json.MarshalIndent(mcpHostConfig(resolveBeartMCPPath(), token, socketPath), "", "  ")
+	out, _ := json.MarshalIndent(mcpHostConfig(resolveBeartMCPPath(), token, socketPath, remote), "", "  ")
 	fmt.Println(string(out))
 	fmt.Println()
+	if remote != "" {
+		fmt.Println("SECURITY: dedicated agent token only — never put personal/bootstrap user tokens in cloud MCP env.")
+		fmt.Println("See docs/cloud/09-cloud-agents.md")
+	}
 	fmt.Println("For Kilo Code: beart mcp config --token <token> --format kilo")
 	fmt.Println("Run `beart doctor --token <token>` to verify before connecting an agent.")
 }
