@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"flag"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/toman92/beart/internal/client"
@@ -94,14 +97,32 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 		}
 	}
 
+	remote := strings.TrimSpace(os.Getenv("BEART_REMOTE"))
+	connectedMode := remote != ""
+
 	dbPath := dataDBPath(dataDir)
 	if _, err := os.Stat(dbPath); err != nil {
-		checks = append(checks, doctorCheck{Name: "database", OK: false, Detail: dbPath + " not found"})
+		if connectedMode {
+			checks = append(checks, doctorCheck{
+				Name:    "database",
+				OK:      true,
+				Warning: true,
+				Detail:  dbPath + " not found (ok for connected-only clients)",
+			})
+		} else {
+			checks = append(checks, doctorCheck{Name: "database", OK: false, Detail: dbPath + " not found"})
+		}
 	} else {
 		checks = append(checks, doctorCheck{Name: "database", OK: true, Detail: dbPath})
 	}
 
-	if socketDialOK(socketPath) {
+	if connectedMode {
+		checks = append(checks, doctorCheck{
+			Name:   "socket",
+			OK:     true,
+			Detail: "skipped (BEART_REMOTE set — connected mode)",
+		})
+	} else if socketDialOK(socketPath) {
 		checks = append(checks, doctorCheck{Name: "socket", OK: true, Detail: socketPath})
 	} else if _, err := os.Stat(socketPath); err != nil {
 		checks = append(checks, doctorCheck{
@@ -136,15 +157,9 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 		checks = append(checks, doctorCheck{Name: "daemon", OK: false, Detail: err.Error()})
 	} else {
 		defer c.Close()
-		var status proto.DaemonStatusResult
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := c.Call(ctx, proto.MethodDaemonStatus, nil, &status); err != nil {
-			checks = append(checks, doctorCheck{Name: "daemon", OK: false, Detail: err.Error()})
-		} else {
-			daemonOK = true
-			checks = append(checks, doctorCheck{Name: "daemon", OK: true, Detail: fmt.Sprintf("v%s, %d connections", status.Version, status.ConnCount)})
-		}
+		daemonCheck := doctorDaemonCheck(c)
+		checks = append(checks, daemonCheck)
+		daemonOK = daemonCheck.OK
 	}
 
 	if agentToken != "" {
@@ -154,7 +169,7 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 				OK:     false,
 				Detail: "skipped (daemon not reachable)",
 			})
-		} else if cl, err := client.NewClient(socketPath, agentToken); err != nil {
+		} else if cl, err := doctorDialWithToken(socketPath, remote, agentToken); err != nil {
 			checks = append(checks, doctorCheck{Name: "agent token", OK: false, Detail: err.Error()})
 		} else {
 			cl.Close()
@@ -162,7 +177,13 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 		}
 	}
 
-	if _, err := exec.LookPath("systemctl"); err == nil {
+	if connectedMode {
+		checks = append(checks, doctorCheck{
+			Name:   "systemd",
+			OK:     true,
+			Detail: "skipped (BEART_REMOTE set — personal beart-daemon optional)",
+		})
+	} else if _, err := exec.LookPath("systemctl"); err == nil {
 		out, err := exec.Command("systemctl", "--user", "is-active", "beart-daemon").Output()
 		state := string(out)
 		if err != nil || (state != "active\n" && state != "activating\n") {
@@ -191,9 +212,168 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 	checks = append(checks, doctorMCPProcessCheck())
 	checks = append(checks, doctorSecretPermsCheck(configPath, dbPath)...)
 	checks = append(checks, doctorUnsafeSyncCheck(dataDir))
+	checks = append(checks, doctorPromotedMarkerCheck(dataDir, connectedMode))
+	if connectedMode {
+		checks = append(checks, doctorRemoteTLSCheck(remote))
+		checks = append(checks, doctorListenSafetyHint())
+	}
 
 	_ = filepath.Clean(socketPath)
 	return checks
+}
+
+func doctorDialWithToken(socketPath, remote, token string) (*client.Client, error) {
+	if remote != "" {
+		dialCfg, err := client.ParseRemoteURL(remote)
+		if err != nil {
+			return nil, err
+		}
+		return client.NewClientDial(dialCfg, token)
+	}
+	return client.NewClient(socketPath, token)
+}
+
+// doctorDaemonCheck probes server liveness with a method allowed for the authenticated actor.
+// Agents deny daemon.* by design; session.ping is always allowed after hello.
+func doctorDaemonCheck(c *client.Client) doctorCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if c.Actor().Kind == proto.ActorKindAgent {
+		var ping map[string]bool
+		if err := c.Call(ctx, proto.MethodSessionPing, nil, &ping); err != nil {
+			return doctorCheck{Name: "daemon", OK: false, Detail: err.Error()}
+		}
+		name := c.Actor().Name
+		if name == "" {
+			name = c.Actor().ID
+		}
+		return doctorCheck{
+			Name:   "daemon",
+			OK:     true,
+			Detail: fmt.Sprintf("remote reachable as agent %q (session.ping; daemon.status denied for agents)", name),
+		}
+	}
+
+	var status proto.DaemonStatusResult
+	if err := c.Call(ctx, proto.MethodDaemonStatus, nil, &status); err != nil {
+		return doctorCheck{Name: "daemon", OK: false, Detail: err.Error()}
+	}
+	return doctorCheck{
+		Name:   "daemon",
+		OK:     true,
+		Detail: fmt.Sprintf("v%s, %d connections", status.Version, status.ConnCount),
+	}
+}
+
+// doctorRemoteTLSCheck dials BEART_REMOTE and reports handshake + leaf cert health.
+func doctorRemoteTLSCheck(remote string) doctorCheck {
+	dialCfg, err := client.ParseRemoteURL(remote)
+	if err != nil {
+		return doctorCheck{Name: "remote TLS", OK: false, Detail: err.Error()}
+	}
+	return doctorRemoteTLSCheckDial(dialCfg)
+}
+
+func doctorRemoteTLSCheckDial(dialCfg client.DialConfig) doctorCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := client.Dial(ctx, dialCfg)
+	if err != nil {
+		return doctorCheck{
+			Name:   "remote TLS",
+			OK:     false,
+			Detail: fmt.Sprintf("%s: %v", dialCfg.Address, err),
+		}
+	}
+	defer conn.Close()
+
+	tlsConn, ok := conn.(*tls.Conn)
+	if !ok {
+		return doctorCheck{Name: "remote TLS", OK: false, Detail: "expected *tls.Conn from TLS dial"}
+	}
+	state := tlsConn.ConnectionState()
+	if state.Version != tls.VersionTLS13 {
+		return doctorCheck{
+			Name:   "remote TLS",
+			OK:     false,
+			Detail: fmt.Sprintf("%s negotiated TLS 0x%x (want TLS 1.3)", dialCfg.Address, state.Version),
+		}
+	}
+	if len(state.PeerCertificates) == 0 {
+		return doctorCheck{Name: "remote TLS", OK: false, Detail: "no peer certificate presented"}
+	}
+	cert := state.PeerCertificates[0]
+	now := time.Now()
+	if now.Before(cert.NotBefore) {
+		return doctorCheck{
+			Name:   "remote TLS",
+			OK:     false,
+			Detail: fmt.Sprintf("certificate not yet valid (NotBefore %s)", cert.NotBefore.UTC().Format(time.RFC3339)),
+		}
+	}
+	if !now.Before(cert.NotAfter) {
+		return doctorCheck{
+			Name:   "remote TLS",
+			OK:     false,
+			Detail: fmt.Sprintf("certificate expired at %s", cert.NotAfter.UTC().Format(time.RFC3339)),
+		}
+	}
+	daysLeft := int(cert.NotAfter.Sub(now).Hours() / 24)
+	detail := fmt.Sprintf(
+		"%s handshake ok (TLS 1.3); leaf %s expires %s (%dd left)",
+		dialCfg.Address,
+		certIdentity(cert),
+		cert.NotAfter.UTC().Format("2006-01-02"),
+		daysLeft,
+	)
+	if daysLeft < 14 {
+		return doctorCheck{Name: "remote TLS", OK: true, Warning: true, Detail: detail + " — renew soon"}
+	}
+	return doctorCheck{Name: "remote TLS", OK: true, Detail: detail}
+}
+
+func certIdentity(cert *x509.Certificate) string {
+	if len(cert.DNSNames) > 0 {
+		return cert.DNSNames[0]
+	}
+	if cert.Subject.CommonName != "" {
+		return cert.Subject.CommonName
+	}
+	return "unknown"
+}
+
+// doctorListenSafetyHint documents operator verification of server listen address.
+// Clients cannot see the server's ListenAddr; beart-server already refuses plaintext.
+func doctorListenSafetyHint() doctorCheck {
+	return doctorCheck{
+		Name: "server listen safety",
+		OK:   true,
+		Detail: "beart-server requires TLS cert+key (plaintext listen forbidden). " +
+			"Operators: prefer binding a specific host (e.g. 127.0.0.1 or a private IP) " +
+			"or terminate TLS at a reverse proxy — do not expose unauthenticated WAN. " +
+			"Verify with server config / ss -tlnp. See docs/cloud/03-security-model.md",
+	}
+}
+
+func doctorPromotedMarkerCheck(dataDir string, connectedMode bool) doctorCheck {
+	marker := filepath.Join(dataDir, "PROMOTED_TO_SERVER")
+	if _, err := os.Stat(marker); err != nil {
+		return doctorCheck{Name: "promote status", OK: true, Detail: "no personal→server promote marker"}
+	}
+	if connectedMode {
+		return doctorCheck{
+			Name:   "promote status",
+			OK:     true,
+			Detail: "PROMOTED_TO_SERVER present; using BEART_REMOTE (good)",
+		}
+	}
+	return doctorCheck{
+		Name:    "promote status",
+		OK:      true,
+		Warning: true,
+		Detail:  "PROMOTED_TO_SERVER present — do not run personal beartd as a second writer; use BEART_REMOTE (docs/cloud/08-migration.md)",
+	}
 }
 
 // syncMarkers are best-effort hints that a folder sync tool is targeting the data dir.

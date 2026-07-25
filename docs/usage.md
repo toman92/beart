@@ -819,7 +819,22 @@ beart doctor --token bt_xxxxxxxxxx
 beart doctor --json
 ```
 
-Checks: config file, database, UDS socket, daemon status, `beart-mcp` binary (warns if it's a shell script), optional agent token auth, systemd unit state, secret file permissions, and unsafe data-dir sync markers.
+Checks: config file, database, UDS socket (skipped when `BEART_REMOTE` is set), daemon /
+`beart-server` status, `beart-mcp` binary (warns if it's a shell script), optional agent
+token auth, systemd unit state (personal mode), secret file permissions, unsafe data-dir
+sync markers, and — in connected mode — remote TLS handshake/cert health plus a listen-safety hint.
+
+Connected-mode example:
+
+```bash
+BEART_REMOTE=tls://beart.example:8443 beart doctor
+# expect [ok]/[warn] remote TLS: … handshake ok (TLS 1.3); leaf … expires …
+# expect [ok] server listen safety: beart-server requires TLS cert+key …
+```
+
+Operators verify the server bind address on the host (`ss -tlnp`, unit/Compose listen config).
+`beart-server` refuses plaintext listen (no cert/key). Prefer a specific host or reverse-proxy
+TLS termination — see [cloud/03-security-model.md](cloud/03-security-model.md).
 
 ### `beart mcp config`
 
@@ -1030,3 +1045,20 @@ Personal `beartd` stays local and offline-complete. For multi-device and Cursor 
 agents, use production **`beart-server`** over TLS (Option G) — not Syncthing of
 `data.db`. Security requirements: [cloud/03-security-model.md](cloud/03-security-model.md).
 Planning overview: [cloud/README.md](cloud/README.md).
+
+```bash
+export BEART_REMOTE=tls://beart.example:8443
+export BEART_AGENT_TOKEN=bt_…
+beart doctor   # TLS handshake + cert expiry; listen-safety reminder
+```
+
+**Listen address:** `beart-server` will not start without TLS cert and key (plaintext remote
+listen is forbidden). Still bind carefully — prefer `127.0.0.1`/private IP or terminate TLS
+at a reverse proxy; confirm with `ss -tlnp` on the server host.
+
+**Promote personal data:** see [cloud/08-migration.md](cloud/08-migration.md) —
+
+```bash
+systemctl --user stop beart-daemon
+beart server promote --server-data-dir /var/lib/beart-server --tenant default
+```
