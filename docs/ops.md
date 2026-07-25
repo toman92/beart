@@ -120,6 +120,11 @@ unless `--force` (with a confirmation).
   target DB is newer than the snapshot (prompts for `--force`).
 - Config: `backup.enabled`, `backup.schedule`, `backup.keep`.
 - Roadmap: offsite sync (restic/rclone) — not v1.
+- **Never live-sync the data directory** (Syncthing / Dropbox / shared folders on
+  `data.db`). That is unsupported and unsafe (SQLite corruption + audit chain break).
+  Use online backups for durability and [`beart-server`](cloud/README.md) for
+  multi-device / cloud agents. `beart doctor` warns if sync markers appear under the
+  data dir.
 
 ## 5. Logging & observability (D-24)
 

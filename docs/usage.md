@@ -33,9 +33,11 @@ This guide covers everything you need to use Beart: the CLI, the TUI, AI agent i
   - [Managing blocked work](#managing-blocked-work)
   - [Agent-assisted development](#agent-assisted-development)
 - [Backups & restore](#backups--restore)
+- [Do not sync the data directory](#do-not-sync-the-data-directory)
 - [Configuration](#configuration)
 - [Diagnostics & logging](#diagnostics--logging)
 - [Troubleshooting](#troubleshooting)
+- [Connected mode (cloud)](#connected-mode-cloud)
 
 ---
 
@@ -729,6 +731,27 @@ Backups are stored in `~/.local/share/local-tracker/backups/` with 0600 permissi
 
 ---
 
+## Do not sync the data directory
+
+**Never** put `~/.local/share/local-tracker/` (or any live `data.db`) under Syncthing,
+Dropbox, iCloud, Nextcloud, shared NFS/SMB with multiple writers, or similar live file sync.
+
+SQLite and the audit HMAC chain assume **one writer process**. Concurrent sync of the
+data directory corrupts the database and can break the audit chain. This is a
+**permanent non-goal** — see [roadmap](roadmap.md) and [cloud planning](cloud/README.md).
+
+Safe alternatives:
+
+| Goal | Do this instead |
+|------|-----------------|
+| Offsite durability | `beart backup` + encrypted offsite (BRT-36 / restic) of **backup snapshots** |
+| Second laptop / cloud agents | Connected mode: thin clients → **`beart-server`** ([Option G](cloud/README.md)) |
+| Read-only reporting later | One-way replica epic (BRT-74) — not live multi-writer sync |
+
+`beart doctor` warns best-effort if it finds sync markers (e.g. `.stfolder`) under the data dir.
+
+---
+
 ## Configuration
 
 Config file: `~/.config/local-tracker/config.toml` (0600)
@@ -796,7 +819,7 @@ beart doctor --token bt_xxxxxxxxxx
 beart doctor --json
 ```
 
-Checks: config file, database, UDS socket, daemon status, `beart-mcp` binary (warns if it's a shell script), optional agent token auth, systemd unit state.
+Checks: config file, database, UDS socket, daemon status, `beart-mcp` binary (warns if it's a shell script), optional agent token auth, systemd unit state, secret file permissions, and unsafe data-dir sync markers.
 
 ### `beart mcp config`
 
@@ -998,3 +1021,12 @@ See `docs/mcp.md` § Connection resilience for full details.
 ### MCP tools return internal error on issue keys
 
 Fixed in current builds: issue-scoped writes now resolve keys like `BRT-47` to UUIDs before DB/audit operations. If you still see `-32000 internal error` on `beart issue state ENG-104`, upgrade `beartd` and restart the daemon.
+
+---
+
+## Connected mode (cloud)
+
+Personal `beartd` stays local and offline-complete. For multi-device and Cursor cloud
+agents, use production **`beart-server`** over TLS (Option G) — not Syncthing of
+`data.db`. Security requirements: [cloud/03-security-model.md](cloud/03-security-model.md).
+Planning overview: [cloud/README.md](cloud/README.md).

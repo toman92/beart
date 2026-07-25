@@ -94,7 +94,8 @@ evolution, and revised non-goals.
 - **Mobile clients**.
 - **Rich-text (ProseMirror-style) editor** (markdown only in v1).
 - **Filesystem-level live sync** of the data directory while two daemons may write (SQLite
-  corruption risk).
+  corruption risk). See [usage](usage.md#do-not-sync-the-data-directory) and
+  [cloud](cloud/README.md) — use backups or `beart-server`, never Syncthing `data.db`.
 
 ### Not in local `beartd` (use optional server mode instead)
 
