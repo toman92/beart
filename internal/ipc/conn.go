@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/toman92/beart/internal/proto"
 )
+
+var errActorDisabled = errors.New("actor disabled")
 
 var subIDCounter uint64
 
@@ -21,19 +24,20 @@ func timeNow() time.Time {
 }
 
 type connection struct {
-	server   *Server
-	conn     net.Conn
-	reader   *bufio.Reader
-	mu       sync.RWMutex
-	actor    proto.Actor
-	authed   bool
-	version  int
-	subs     *subManager
-	limiter  *tokenBucket
-	writeCh  chan writeItem
-	notifyCh chan struct{}
-	ctx      context.Context
-	cancel   context.CancelFunc
+	server    *Server
+	conn      net.Conn
+	reader    *bufio.Reader
+	mu        sync.RWMutex
+	actor     proto.Actor
+	tokenHash string
+	authed    bool
+	version   int
+	subs      *subManager
+	limiter   *tokenBucket
+	writeCh   chan writeItem
+	notifyCh  chan struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
 }
 
 type writeItem struct {
@@ -55,12 +59,37 @@ func newConnection(s *Server, raw net.Conn) *connection {
 	}
 }
 
-func (c *connection) setActor(actor proto.Actor, version int) {
+func (c *connection) setActor(actor proto.Actor, version int, tokenHash string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.authed = true
 	c.actor = actor
 	c.version = version
+	c.tokenHash = tokenHash
+}
+
+func (c *connection) getTokenHash() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.tokenHash
+}
+
+// refreshActor re-validates the session token so revoke takes effect on the
+// next request (docs/cloud/03 §10 — no lingering revoked sessions).
+func (c *connection) refreshActor() error {
+	hash := c.getTokenHash()
+	if hash == "" || c.server.tokenValidator == nil {
+		return nil
+	}
+	actor, err := c.server.tokenValidator(context.Background(), hash)
+	if err != nil {
+		return err
+	}
+	if !actor.Enabled {
+		return errActorDisabled
+	}
+	c.setActor(actor, c.getVersion(), hash)
+	return nil
 }
 
 func (c *connection) getActor() proto.Actor {
@@ -122,6 +151,19 @@ func (c *connection) handleRequest(req proto.Request) {
 		return
 	}
 
+	// Session maintenance methods are always allowed for authenticated connections.
+	if req.Method == proto.MethodSessionPing || req.Method == proto.MethodSessionBye {
+		c.dispatch(req)
+		return
+	}
+
+	if err := c.refreshActor(); err != nil {
+		errResp := proto.NewErrorResponse(req.ID, proto.ErrCapabilityDenied(req.Method, ""))
+		c.sendResponseSync(errResp)
+		c.cancel()
+		return
+	}
+
 	if !isReadMethod(req.Method) && c.server.limits.RateLimitEnabled {
 		ok, retryMs := c.limiter.allow()
 		if !ok {
@@ -129,12 +171,6 @@ func (c *connection) handleRequest(req proto.Request) {
 			c.sendResponse(errResp)
 			return
 		}
-	}
-
-	// Session maintenance methods are always allowed for authenticated connections.
-	if req.Method == proto.MethodSessionPing || req.Method == proto.MethodSessionBye {
-		c.dispatch(req)
-		return
 	}
 
 	if !c.getActor().Capabilities.IsAllowed(req.Method) {
@@ -161,6 +197,17 @@ func (c *connection) sendResponse(resp proto.Response) {
 		return
 	}
 	c.sendFrame(data)
+}
+
+// sendResponseSync writes a response on the connection before teardown so
+// revoke/auth-fail closes do not race the async write loop.
+func (c *connection) sendResponseSync(resp proto.Response) {
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	_ = c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
+	_ = proto.WriteFrame(c.conn, data)
 }
 
 func (c *connection) sendFrame(data []byte) {

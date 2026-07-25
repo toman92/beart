@@ -51,7 +51,7 @@ func (c *connection) handleHello(req proto.Request) {
 		return
 	}
 
-	c.setActor(actor, params.ProtocolVersion)
+	c.setActor(actor, params.ProtocolVersion, tokenHash)
 
 	result := proto.SessionReadyResult{
 		ProtocolVersion: params.ProtocolVersion,
