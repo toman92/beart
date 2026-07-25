@@ -300,7 +300,7 @@ func mustGetIssue(t *testing.T, cl *client.Client, issueID string) *proto.Issue 
 }
 
 type pageResponse[T any] struct {
-	Items      []T   `json:"items"`
+	Items      []T    `json:"items"`
 	NextCursor string `json:"next_cursor"`
 }
 
@@ -720,6 +720,27 @@ func TestEndToEnd_Search(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected 'Alpha' issue in search results for 'alpha'")
+	}
+
+	// BRT-91: hyphenated tokens must not fail with FTS "no such column".
+	mustCreateIssue(t, cl, projID, "Enable multi-device cloud sync")
+	params = proto.SearchIssuesParams{
+		Query: "cloud OR sync OR remote OR multi-device OR SaaS OR hosted OR federation OR replication",
+	}
+	params.Limit = 50
+	searchResp = pageResponse[proto.SearchResult]{}
+	if err := cl.Call(ctx, proto.MethodSearchIssues, params, &searchResp); err != nil {
+		t.Fatalf("SearchIssues(hyphenated OR): %v", err)
+	}
+	found = false
+	for _, r := range searchResp.Items {
+		if r.Issue != nil && strings.Contains(strings.ToLower(r.Issue.Title), "multi-device") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected multi-device issue in hyphenated OR search results")
 	}
 }
 

@@ -2,6 +2,8 @@ package core
 
 import (
 	"database/sql"
+	"regexp"
+	"strings"
 
 	"github.com/toman92/beart/internal/proto"
 )
@@ -13,31 +15,81 @@ func NewSearchEngine() *SearchEngine {
 }
 
 type searchRow struct {
-	IssueID       string
-	ProjectID     string
-	IterationID   sql.NullString
-	ParentID      sql.NullString
+	IssueID        string
+	ProjectID      string
+	IterationID    sql.NullString
+	ParentID       sql.NullString
 	SequenceNumber int
-	IssueKey      string
-	Title         string
-	Description   string
-	State         string
-	Priority      string
-	AssigneeID    sql.NullString
-	DueDate       sql.NullString
-	Version       int
-	DeletedAt     sql.NullString
-	DeletedBy     sql.NullString
-	CreatedAt     string
-	UpdatedAt     string
-	Snippet       string
-	Rank          float64
+	IssueKey       string
+	Title          string
+	Description    string
+	State          string
+	Priority       string
+	AssigneeID     sql.NullString
+	DueDate        sql.NullString
+	Version        int
+	DeletedAt      sql.NullString
+	DeletedBy      sql.NullString
+	CreatedAt      string
+	UpdatedAt      string
+	Snippet        string
+	Rank           float64
+}
+
+// hyphenatedToken matches unquoted multi-segment hyphenated words such as
+// "multi-device" or "a-b-c". FTS5 treats "-token" as a column-exclusion
+// filter (-colname : expr), so bare hyphenated terms become SQL errors
+// ("no such column: device") instead of text search.
+var hyphenatedToken = regexp.MustCompile(`[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+`)
+
+// prepareFTSQuery wraps unquoted hyphenated tokens in double quotes so FTS5
+// treats them as phrase terms. Quoted regions and other FTS5 syntax
+// (OR/AND/NOT, column filters, prefix *) are left unchanged.
+func prepareFTSQuery(query string) string {
+	if !strings.Contains(query, "-") {
+		return query
+	}
+
+	var b strings.Builder
+	b.Grow(len(query) + 8)
+	i := 0
+	for i < len(query) {
+		if query[i] == '"' {
+			end := i + 1
+			for end < len(query) && query[end] != '"' {
+				end++
+			}
+			if end < len(query) {
+				end++ // include closing quote
+			}
+			b.WriteString(query[i:end])
+			i = end
+			continue
+		}
+
+		rest := query[i:]
+		loc := hyphenatedToken.FindStringIndex(rest)
+		if loc != nil && loc[0] == 0 {
+			token := rest[:loc[1]]
+			b.WriteByte('"')
+			b.WriteString(token)
+			b.WriteByte('"')
+			i += loc[1]
+			continue
+		}
+
+		b.WriteByte(query[i])
+		i++
+	}
+	return b.String()
 }
 
 func (se *SearchEngine) SearchIssues(db *sql.DB, query string, limit int) ([]*proto.SearchResult, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+
+	query = prepareFTSQuery(query)
 
 	sqlQuery := `
 	SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key,
