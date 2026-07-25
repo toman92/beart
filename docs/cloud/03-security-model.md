@@ -144,13 +144,13 @@ Never log tokens/keys (D-24). Redact server and client logs.
 
 - [x] Tenant isolation tests (multi-tenant fixture) — no cross-read/write.
 - [x] Audit events from cloud agents attributed correctly on server chain.
-- [ ] Migration/import does not fork or silently merge two live writers. (**BRT-103**)
+- [x] Migration/import does not fork or silently merge two live writers. (**BRT-103** — `beart server promote`)
 
 ### Ops & secrets
 
 - [ ] Backups encrypted when offsite; restore requires authorization. (**BRT-36**)
 - [x] Docs state Syncthing/`data.db` sync is unsupported and unsafe. (**BRT-94**)
-- [ ] Doctor checks: TLS cert validity, listen address (connected) — **BRT-106**; token/config file perms + sync markers done (BRT-94/102)
+- [x] Doctor checks: TLS cert validity / handshake when `BEART_REMOTE` set + listen-safety hint (**BRT-106**); token/config file perms + sync markers (**BRT-94**/102)
 - [x] Rate limits apply to remote connections.
 
 ### Failure
