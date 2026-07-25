@@ -128,32 +128,34 @@ Never log tokens/keys (D-24). Redact server and client logs.
 
 ### Transport & expose
 
-- [ ] No cleartext agent token on the wire.
-- [ ] Default config refuses plaintext remote listen.
-- [ ] Server identity verification required for clients (`BEART_REMOTE` / config).
-- [ ] `beartd` personal install still does not listen on WAN.
+- [x] No cleartext agent token on the wire. (TLS 1.3-only listen + dial)
+- [x] Default config refuses plaintext remote listen.
+- [x] Server identity verification required for clients (`BEART_REMOTE` / config).
+- [x] `beartd` personal install still does not listen on WAN. (`RestrictAddressFamilies=AF_UNIX`)
 
 ### Authn / authz
 
-- [ ] User/personal token never required in cloud MCP config.
-- [ ] Compromised cloud token → revoke disables actor; no HMAC key exposure.
-- [ ] Caps enforced only on server; deny-set tested for destructive methods.
-- [ ] Admin actions audited with distinct actor.
+- [ ] User/personal token never required in cloud MCP config. (docs + UX: **BRT-97**)
+- [x] Compromised cloud token → revoke disables actor; no HMAC key exposure. (session re-check on each RPC)
+- [x] Caps enforced only on server; deny-set tested for destructive methods.
+- [ ] Admin actions audited with distinct actor. (**BRT-105**)
 
 ### Isolation & integrity
 
-- [ ] Tenant isolation tests (multi-tenant fixture) — no cross-read/write.
-- [ ] Audit events from cloud agents attributed correctly on server chain.
-- [ ] Migration/import does not fork or silently merge two live writers.
+- [x] Tenant isolation tests (multi-tenant fixture) — no cross-read/write.
+- [x] Audit events from cloud agents attributed correctly on server chain.
+- [ ] Migration/import does not fork or silently merge two live writers. (**BRT-103**)
 
 ### Ops & secrets
 
-- [ ] Backups encrypted when offsite; restore requires authorization.
-- [ ] Docs state Syncthing/`data.db` sync is unsupported and unsafe.
-- [ ] Doctor checks: TLS cert validity, listen address, token file perms (best-effort).
-- [ ] Rate limits apply to remote connections.
+- [ ] Backups encrypted when offsite; restore requires authorization. (**BRT-36**)
+- [x] Docs state Syncthing/`data.db` sync is unsupported and unsafe. (**BRT-94**)
+- [ ] Doctor checks: TLS cert validity, listen address (connected) — **BRT-106**; token/config file perms + sync markers done (BRT-94/102)
+- [x] Rate limits apply to remote connections.
 
 ### Failure
 
-- [ ] Auth failure is closed (no data leak in errors).
-- [ ] Token revoke is effective within defined bound (existing session drop or short TTL).
+- [x] Auth failure is closed (no data leak in errors).
+- [x] Token revoke is effective within defined bound (existing session drop or short TTL).
+
+Automated suite: `go test ./internal/server/ -run TestSec10 -count=1`. Tracked as **BRT-102**.

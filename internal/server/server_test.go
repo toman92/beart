@@ -33,7 +33,7 @@ func TestTLSServer_HelloCreateListAuditActor(t *testing.T) {
 		TLSKeyFile:  keyFile,
 	}
 
-	srv, agentToken, err := server.NewForTest(cfg)
+	srv, tokens, err := server.NewForTest(cfg)
 	if err != nil {
 		t.Fatalf("NewForTest: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestTLSServer_HelloCreateListAuditActor(t *testing.T) {
 		Timeout: 5 * time.Second,
 	}
 
-	cl, err := client.NewClientDial(dialCfg, agentToken)
+	cl, err := client.NewClientDial(dialCfg, tokens.AgentToken)
 	if err != nil {
 		t.Fatalf("NewClientDial: %v", err)
 	}

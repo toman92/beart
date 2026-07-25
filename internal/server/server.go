@@ -28,11 +28,12 @@ const (
 
 // Config for a connected-mode beart-server instance.
 type Config struct {
-	ListenAddr  string
-	DataDir     string
-	TenantID    string
-	TLSCertFile string
-	TLSKeyFile  string
+	ListenAddr    string
+	DataDir       string
+	TenantID      string
+	TLSCertFile   string
+	TLSKeyFile    string
+	RatePerMinute int // 0 = default 120 (remote rate limit always enabled)
 }
 
 // Server is the sole-writer TLS process for Option G connected mode.
@@ -47,6 +48,12 @@ type Server struct {
 	listener net.Listener
 }
 
+// BootstrapTokens are returned by NewForTest for security/integration tests.
+type BootstrapTokens struct {
+	AgentToken string
+	UserToken  string
+}
+
 // New creates a TLS beart-server. TLS cert and key are required (no plaintext).
 func New(cfg Config) (*Server, error) {
 	if err := validateConfig(cfg); err != nil {
@@ -56,12 +63,13 @@ func New(cfg Config) (*Server, error) {
 	return s, err
 }
 
-// NewForTest bootstraps a fresh tenant and returns an agent token for integration tests.
-func NewForTest(cfg Config) (*Server, string, error) {
+// NewForTest bootstraps a fresh tenant and returns agent + user tokens for tests.
+func NewForTest(cfg Config) (*Server, BootstrapTokens, error) {
 	if err := validateConfig(cfg); err != nil {
-		return nil, "", err
+		return nil, BootstrapTokens{}, err
 	}
-	return newServer(cfg, true)
+	s, tokens, err := newServer(cfg, true)
+	return s, tokens, err
 }
 
 func validateConfig(cfg Config) error {
@@ -80,21 +88,21 @@ func validateConfig(cfg Config) error {
 	return nil
 }
 
-func newServer(cfg Config, forTest bool) (*Server, string, error) {
+func newServer(cfg Config, forTest bool) (*Server, BootstrapTokens, error) {
 	tenantDir := TenantDir(cfg.DataDir, cfg.TenantID)
 	if err := os.MkdirAll(tenantDir, 0700); err != nil {
-		return nil, "", fmt.Errorf("create tenant dir: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("create tenant dir: %w", err)
 	}
 
 	dbPath := filepath.Join(tenantDir, "data.db")
-	hmacKey, agentToken, err := ensureTenantDB(dbPath, forTest)
+	hmacKey, tokens, err := ensureTenantDB(dbPath, forTest)
 	if err != nil {
-		return nil, "", err
+		return nil, BootstrapTokens{}, err
 	}
 
 	db, err := core.OpenDB(dbPath, 4)
 	if err != nil {
-		return nil, "", fmt.Errorf("open db: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("open db: %w", err)
 	}
 
 	store := core.NewStore()
@@ -106,7 +114,7 @@ func newServer(cfg Config, forTest bool) (*Server, string, error) {
 	cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
 		db.Close()
-		return nil, "", fmt.Errorf("load TLS cert: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("load TLS cert: %w", err)
 	}
 
 	tlsCfg := &tls.Config{
@@ -117,7 +125,7 @@ func newServer(cfg Config, forTest bool) (*Server, string, error) {
 	ln, err := tls.Listen("tcp", cfg.ListenAddr, tlsCfg)
 	if err != nil {
 		db.Close()
-		return nil, "", fmt.Errorf("tls listen: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("tls listen: %w", err)
 	}
 
 	tv := func(ctx context.Context, tokenHash string) (proto.Actor, error) {
@@ -131,12 +139,18 @@ func newServer(cfg Config, forTest bool) (*Server, string, error) {
 		return *actor, nil
 	}
 
+	rpm := cfg.RatePerMinute
+	if rpm <= 0 {
+		rpm = 120
+	}
 	limits := ipc.Limits{
-		MaxConnections: 64,
-		MaxFrameSize:   4 * 1024 * 1024,
-		RequestTimeout: 30 * time.Second,
-		IdleTimeout:    5 * time.Minute,
-		MaxSubQueue:    256,
+		MaxConnections:   64,
+		MaxFrameSize:     4 * 1024 * 1024,
+		RequestTimeout:   30 * time.Second,
+		IdleTimeout:      5 * time.Minute,
+		MaxSubQueue:      256,
+		RateLimitEnabled: true,
+		RatePerMinute:    rpm,
 	}
 
 	ipcSrv := ipc.NewServerWithListener(ln, handler, tv, limits)
@@ -155,7 +169,7 @@ func newServer(cfg Config, forTest bool) (*Server, string, error) {
 	writer.SetNotifier(ipcSrv)
 	writer.Start()
 
-	return s, agentToken, nil
+	return s, tokens, nil
 }
 
 // TenantDir returns the SQLite-per-tenant directory for tenantID.
@@ -192,11 +206,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
-func ensureTenantDB(dbPath string, forceBootstrap bool) (hmacKey []byte, agentToken string, err error) {
+func ensureTenantDB(dbPath string, forceBootstrap bool) (hmacKey []byte, tokens BootstrapTokens, err error) {
 	if _, err := os.Stat(dbPath); err == nil {
 		if !forceBootstrap {
 			key, err := loadHMACKey(dbPath)
-			return key, "", err
+			return key, BootstrapTokens{}, err
 		}
 		_ = os.Remove(dbPath)
 		_ = os.Remove(dbPath + "-wal")
@@ -206,18 +220,18 @@ func ensureTenantDB(dbPath string, forceBootstrap bool) (hmacKey []byte, agentTo
 
 	hmacKey = make([]byte, 32)
 	if _, err := rand.Read(hmacKey); err != nil {
-		return nil, "", fmt.Errorf("generate hmac key: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("generate hmac key: %w", err)
 	}
 
 	agentTokBytes := make([]byte, 32)
 	if _, err := rand.Read(agentTokBytes); err != nil {
-		return nil, "", fmt.Errorf("generate agent token: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("generate agent token: %w", err)
 	}
-	agentToken = "bt_" + hex.EncodeToString(agentTokBytes)
+	agentToken := "bt_" + hex.EncodeToString(agentTokBytes)
 
 	userTokBytes := make([]byte, 32)
 	if _, err := rand.Read(userTokBytes); err != nil {
-		return nil, "", fmt.Errorf("generate user token: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("generate user token: %w", err)
 	}
 	userToken := "bt_" + hex.EncodeToString(userTokBytes)
 
@@ -225,17 +239,17 @@ func ensureTenantDB(dbPath string, forceBootstrap bool) (hmacKey []byte, agentTo
 
 	db, err := core.OpenDB(dbPath, 2)
 	if err != nil {
-		return nil, "", fmt.Errorf("open db for bootstrap: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("open db for bootstrap: %w", err)
 	}
 	defer db.Close()
 
 	if err := core.RunMigrations(db.Writer); err != nil {
-		return nil, "", fmt.Errorf("migrations: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("migrations: %w", err)
 	}
 
 	tx, err := db.Writer.Begin()
 	if err != nil {
-		return nil, "", err
+		return nil, BootstrapTokens{}, err
 	}
 	defer tx.Rollback()
 
@@ -250,39 +264,39 @@ func ensureTenantDB(dbPath string, forceBootstrap bool) (hmacKey []byte, agentTo
 		 VALUES (?, ?, 'user', ?, ?, 1, ?, ?)`,
 		userID, "user", tokenHash(userToken), string(userCaps), now, now,
 	); err != nil {
-		return nil, "", fmt.Errorf("seed user: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("seed user: %w", err)
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO actors (id, name, kind, token_hash, capabilities, enabled, created_at, updated_at)
 		 VALUES (?, ?, 'agent', ?, ?, 1, ?, ?)`,
 		agentID, "test-agent", tokenHash(agentToken), string(agentCaps), now, now,
 	); err != nil {
-		return nil, "", fmt.Errorf("seed agent: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("seed agent: %w", err)
 	}
 
 	if err := core.CreateGenesis(tx, hmacKey, installID); err != nil {
-		return nil, "", fmt.Errorf("genesis: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("genesis: %w", err)
 	}
 
 	keyPath := hmacKeyPath(dbPath)
 	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(hmacKey)), 0600); err != nil {
-		return nil, "", fmt.Errorf("write hmac key: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("write hmac key: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, "", err
+		return nil, BootstrapTokens{}, err
 	}
 
 	tokenPath := filepath.Join(filepath.Dir(dbPath), "bootstrap-agent.token")
 	if err := os.WriteFile(tokenPath, []byte(agentToken+"\n"), 0600); err != nil {
-		return nil, "", fmt.Errorf("write bootstrap agent token: %w", err)
+		return nil, BootstrapTokens{}, fmt.Errorf("write bootstrap agent token: %w", err)
 	}
 	slog.Info("tenant_bootstrapped",
 		"db", dbPath,
 		"agent_token_file", tokenPath,
 	)
 
-	return hmacKey, agentToken, nil
+	return hmacKey, BootstrapTokens{AgentToken: agentToken, UserToken: userToken}, nil
 }
 
 func hmacKeyPath(dbPath string) string {

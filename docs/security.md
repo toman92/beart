@@ -2,6 +2,9 @@
 
 > Decisions: D-02 (identity/caps), D-03 (auth handshake), D-04 (audit threat model),
 > D-13 (errors/limits/DoS), D-22 (hardening), D-29 (deletion/audit).
+>
+> Connected / `beart-server` threat model and §10 acceptance: [cloud/03-security-model.md](cloud/03-security-model.md).
+> Never live-sync `data.db` (Syncthing etc.): [usage.md](usage.md#do-not-sync-the-data-directory).
 
 ## 1. Threat model
 
