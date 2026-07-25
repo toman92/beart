@@ -106,6 +106,12 @@ beart agent add my-devbot
 
 Your agent can now create issues, manage state, add dependencies, comment, and search — all audited and capability-limited.
 
+### Multi-device / cloud agents (optional)
+
+Self-host one `beart-server` so laptops and Cursor cloud agents share the same projects:
+
+→ **[Secure self-host guide](docs/self-host.md)** (Docker Compose + TLS + tokens)
+
 ## Components
 
 | Component | Description | Binary |
@@ -165,8 +171,8 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 
 ### Connected mode (optional)
 - Self-host **`beart-server`** on a durable host (VPS/NAS) — TLS 1.3, agent tokens, SQLite-per-tenant
-- Second laptop and Cursor cloud agents dial `BEART_REMOTE=tls://…` with a **dedicated agent token** (never the personal user token)
-- Promote personal data with `beart server promote` — see [docs/cloud/](docs/cloud/README.md)
+- Second laptop and Cursor cloud agents dial the **same** server (`BEART_REMOTE=tls://…`); cloud MCP uses a **dedicated agent token** (never a human/user token)
+- Step-by-step secure setup: **[docs/self-host.md](docs/self-host.md)** · promote personal data: [docs/cloud/08-migration.md](docs/cloud/08-migration.md)
 
 ## Architecture
 
@@ -187,14 +193,15 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 
 All personal clients connect over a Unix Domain Socket using JSON-RPC 2.0 with 4-byte length-prefixed framing. Every connection authenticates first (`session.hello` with a token); capabilities are enforced by the daemon.
 
-**Connected mode** (optional): the same clients set `BEART_REMOTE=tls://host:8443` and talk to self-hosted `beart-server` (sole writer, SQLite-per-tenant). See [docs/cloud/](docs/cloud/README.md).
+**Connected mode** (optional): the same clients set `BEART_REMOTE=tls://host:8443` and talk to self-hosted `beart-server` (sole writer, SQLite-per-tenant). Guide: [docs/self-host.md](docs/self-host.md).
 
 ## Documentation
 
 | Document | Audience | Content |
 |----------|----------|---------|
+| **[docs/self-host.md](docs/self-host.md)** | Operators | Secure self-host: Docker/VPS, TLS, humans + cloud agents on one server |
 | **[docs/usage.md](docs/usage.md)** | Users | Full usage guide: CLI commands, TUI keybindings, agent setup, workflows |
-| **[deploy/README.md](deploy/README.md)** | Operators | Installation, systemd, config, backups, troubleshooting |
+| **[deploy/README.md](deploy/README.md)** | Operators | Personal install, systemd, config, backups, troubleshooting |
 | **[docs/](docs/)** | Developers | Architecture, schema, protocol, security, testing, roadmap |
 | **[AGENTS.md](AGENTS.md)** | AI agents | Build, test, lint commands |
 

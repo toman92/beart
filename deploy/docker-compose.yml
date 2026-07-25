@@ -1,4 +1,13 @@
-# Connected-mode beart-server (Option G). TLS is required — plaintext listen is refused.
+# Connected-mode beart-server (Option G).
+# TLS is required — the binary refuses plaintext listen.
+# Env vars are read by beart-server (see docs/self-host.md).
+#
+# Recommended public VPS layout:
+#   1. This compose binds 127.0.0.1:8443 only
+#   2. Put nginx/HAProxy TCP stream passthrough in front (examples/)
+#   3. Clients use BEART_REMOTE=tls://your.domain:443
+#
+# Lab / private network: map "8443:8443" instead of 127.0.0.1, still with real TLS certs.
 services:
   beart-server:
     build:
@@ -7,15 +16,17 @@ services:
     image: beart-server:local
     restart: unless-stopped
     ports:
-      # Bind to localhost by default; publish publicly only behind a TLS-aware proxy
-      # or after changing listen + firewall intentionally.
+      # Localhost only — use TCP passthrough (examples/) for public exposure.
       - "127.0.0.1:8443:8443"
     volumes:
       - beart_data:/var/lib/beart-server
       - ./tls:/etc/beart-server/tls:ro
     environment:
       BEART_LISTEN: "0.0.0.0:8443"
-      BEART_TENANT: default
+      BEART_DATA_DIR: "/var/lib/beart-server"
+      BEART_TENANT: "default"
+      BEART_TLS_CERT: "/etc/beart-server/tls/cert.pem"
+      BEART_TLS_KEY: "/etc/beart-server/tls/key.pem"
     read_only: true
     tmpfs:
       - /tmp
@@ -23,6 +34,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # Distroless nonroot UID; named volume must be writable by this user.
+    user: "65532:65532"
 
 volumes:
   beart_data:

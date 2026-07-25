@@ -2,8 +2,9 @@
 
 > **For implementing/coder agents.** Read before any cloud/server/sync work.
 > Canonical planning index: `docs/cloud/README.md`
-> Planning issue: **BRT-92**. Primary product epic: **BRT-75** (`beart-server`).
-> **Status (2026-07-26):** Option G connected-mode MVP is **implemented**; epic BRT-75 in **review**.
+> **Operator guide:** `docs/self-host.md` (humans + cloud agents, same server — Option G)
+> Planning issue: **BRT-92**. Primary product epic: **BRT-75** (`beart-server`) — **done**.
+> **Status (2026-07-26):** Option G connected-mode MVP **shipped**; self-host guide **BRT-110**.
 > Build order: `docs/cloud/07-phased-implementation-plan.md`. M0–M7 + M8 token-humans shipped; OIDC = **BRT-108** (backlog).
 
 ## Decisions (treat as law until user revises)
@@ -53,6 +54,7 @@
 | Vision / ADR | `docs/decisions.md` D-31, `docs/superpowers/specs/2026-06-22-long-term-product-vision.md` |
 | This plan | `docs/cloud/*`, `docs/superpowers/plans/2026-07-25-cloud-native.md` |
 | Connected server | `cmd/beart-server/`, `internal/server/` — reuses `internal/core` |
+| Secure self-host (users) | `docs/self-host.md`, `deploy/docker-compose.yml`, `deploy/examples/` |
 
 ## Gotchas
 
@@ -68,7 +70,7 @@
 | Key | Meaning |
 |-----|---------|
 | BRT-92 | Planning docs (done) |
-| BRT-75 | **Primary** — `beart-server` / connected mode (MVP → review) |
+| BRT-75 | **Primary** — `beart-server` / connected mode (**done**) |
 | BRT-91 | CRITICAL search FTS (done) |
 | BRT-73 | **Demoted** — optional local expose (not architecture) |
 | BRT-36 | Offsite backup (done) |
@@ -85,9 +87,10 @@
 | BRT-103 | Personal→server migration (done) |
 | BRT-104 | Secure Docker + systemd deploy (done) |
 | BRT-105 | Multi-human token auth (done); OIDC → BRT-108 |
-| BRT-106 | Doctor TLS/remote checks (review) |
+| BRT-106 | Doctor TLS/remote checks (done) |
 | BRT-108 | OIDC/IdP (backlog) |
-| BRT-109 | Docs status + README messaging |
+| BRT-109 | Docs status + README messaging (done) |
+| BRT-110 | Secure self-host user guide + Compose env (review) |
 
 ## When blocked
 

@@ -1063,18 +1063,20 @@ Fixed in current builds: issue-scoped writes now resolve keys like `BRT-47` to U
 
 Personal `beartd` stays local and offline-complete. For multi-device and Cursor cloud
 agents, use production **`beart-server`** over TLS (Option G) — not Syncthing of
-`data.db`. Security requirements: [cloud/03-security-model.md](cloud/03-security-model.md).
-Planning overview: [cloud/README.md](cloud/README.md).
+`data.db`. **Humans and agents share the same server projects.**
+
+**Start here:** [self-host.md](self-host.md) (secure Docker/VPS step-by-step).
+Security model: [cloud/03-security-model.md](cloud/03-security-model.md). Planning: [cloud/README.md](cloud/README.md).
 
 ```bash
-export BEART_REMOTE=tls://beart.example:8443
-export BEART_AGENT_TOKEN=bt_…
+export BEART_REMOTE=tls://beart.example:443
+export BEART_AGENT_TOKEN=bt_…   # human token on laptops; agent token for cloud MCP
 beart doctor   # TLS handshake + cert expiry; listen-safety reminder
 ```
 
 **Listen address:** `beart-server` will not start without TLS cert and key (plaintext remote
-listen is forbidden). Still bind carefully — prefer `127.0.0.1`/private IP or terminate TLS
-at a reverse proxy; confirm with `ss -tlnp` on the server host.
+listen is forbidden). Prefer `127.0.0.1` + **TCP passthrough** (not HTTP) on a public VPS;
+confirm with `ss -tlnp` on the server host.
 
 **Promote personal data:** see [cloud/08-migration.md](cloud/08-migration.md) —
 

@@ -14,7 +14,7 @@ MCP server (beart-mcp), and TUI.
 curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
 ```
 
-**Connected mode (`beart-server`):** see [SERVER.md](SERVER.md) (Docker Compose + systemd, TLS required, durable host).
+**Connected mode (`beart-server`):** start with **[docs/self-host.md](../docs/self-host.md)** (secure VPS/Docker for humans + cloud agents). Operator notes: [SERVER.md](SERVER.md).
 
 Or download and inspect first:
 

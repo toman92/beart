@@ -1,18 +1,22 @@
 # Cloud-native Beart — planning index
 
-> **Status:** Option G **connected-mode MVP shipped** (BRT-75 → `review`). Planning locked (BRT-92).
+> **Status:** Option G **connected-mode MVP shipped** (BRT-75 **done**). Planning locked (BRT-92).
 > **Date:** 2026-07-26
 > **Parent issue:** [BRT-92](https://localhost/BRT-92) (planning epic)
 > **Primary product epic:** [BRT-75](https://localhost/BRT-75) (`beart-server`)
+> **User self-host guide:** [`../self-host.md`](../self-host.md) (BRT-110)
 > **Locked baseline:** D-31 + `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`
 > **Locked decisions:** see [AGENT_MEMORY.md](AGENT_MEMORY.md) § Decisions (D-CN-01…D-CN-09)
 
 This folder is the design + ops reference for Beart **connected mode**: secure, production-grade **multi-machine** and **cloud-agent** access via self-hosted `beart-server`, while **local-first** personal mode stays offline-complete (no mandatory account, small footprint, single-writer integrity).
 
+**Operators:** follow [`docs/self-host.md`](../self-host.md) first — one server, shared projects for humans + cloud agents.
+
 ## Documents
 
 | Doc | Purpose |
 |-----|---------|
+| [../self-host.md](../self-host.md) | **User-facing** secure self-host (Docker/VPS, TLS, tokens) |
 | [01-status-analysis.md](01-status-analysis.md) | Current state vs cloud goals; what exists; what's missing |
 | [02-architecture-options.md](02-architecture-options.md) | Compared approaches + **recommended direction (Option G)** |
 | [03-security-model.md](03-security-model.md) | Threat model, authn/z, encryption, tokens, audit, tenancy |
@@ -49,13 +53,14 @@ This folder is the design + ops reference for Beart **connected mode**: secure, 
 | **BRT-96, BRT-98** | Cancelled relay shortcut tickets |
 | **BRT-97, BRT-99, BRT-100** | Rewritten toward server path (execute with BRT-75) |
 | **BRT-101–105** | BRT-75 children (skeleton, security, migrate, deploy, multi-human) — **done** |
-| **BRT-106** | Doctor TLS/remote checks — in **review** |
+| **BRT-106** | Doctor TLS/remote checks — **done** |
 | **BRT-108** | OIDC/IdP follow-on — **backlog** |
-| **BRT-109** | Docs status + README messaging — this pass |
+| **BRT-109** | Docs status + README messaging — **done** |
+| **BRT-110** | Secure self-host user guide + Compose — **review** |
 
-### MVP shipped (pending user verify of BRT-75 / BRT-106)
+### MVP shipped
 
-M0–M7 and M8 token-humans: dial seam, `beart-server` TLS + tenants, §10 suite, promote, Docker/systemd, cloud-agent MCP UX, multi-human tokens, opt-in `[offsite]` (BRT-36). **Not** in MVP: OIDC (BRT-108), hosted ops (BRT-78), read replica (BRT-74), peer bi-di (BRT-76).
+M0–M7 and M8 token-humans: dial seam, `beart-server` TLS + tenants, §10 suite, promote, Docker/systemd, cloud-agent MCP UX, multi-human tokens, opt-in `[offsite]` (BRT-36). **Not** in MVP: OIDC (BRT-108), hosted ops (BRT-78), read replica (BRT-74), peer bi-di (BRT-76). Operator guide: [`docs/self-host.md`](../self-host.md).
 
 ## One-line verdict
 
