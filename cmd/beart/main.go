@@ -57,6 +57,8 @@ func main() {
 		handleAudit(args[1:], jsonOut)
 	case "migrate":
 		handleMigrate(args[1:], jsonOut)
+	case "server":
+		handleServer(args[1:], jsonOut)
 	case "upgrade":
 		handleUpgrade(args[1:], jsonOut)
 	case "config":
@@ -113,6 +115,7 @@ Management:
   backup                        Manual online backup trigger
   restore <snapshot>            Restore from snapshot (warn, copy, restart)
   migrate                       Run pending migrations
+  server promote                Promote personal data.db → beart-server tenant
   upgrade --bin-dir <path>      Install/replace binaries (safe while beart-mcp runs)
                                 [--bindir ~/.local/bin] [--tui] [--restart-mcp]
 
