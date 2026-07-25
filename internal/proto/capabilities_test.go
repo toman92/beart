@@ -27,6 +27,7 @@ func TestDefaultAgentCapabilities_AdminOpsDenied(t *testing.T) {
 	for _, method := range []string{
 		MethodProjectRestore, MethodIssueRestore, MethodIssueReparent,
 		MethodAgentAdd, MethodAgentUpdate, MethodAuditVerify,
+		MethodDaemonStatus, MethodDaemonBackup,
 	} {
 		if caps.IsAllowed(method) {
 			t.Errorf("default agent should not call %s", method)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -8,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/core"
+	"github.com/toman92/beart/internal/proto"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -111,9 +114,9 @@ func TestLoadConfigMissingFile(t *testing.T) {
 
 func TestValidateConfigErrors(t *testing.T) {
 	tests := []struct {
-		name    string
-		config  string
-		errMsg  string
+		name   string
+		config string
+		errMsg string
 	}{
 		{
 			name:   "invalid max_connections",
@@ -438,6 +441,90 @@ func TestDefaultConfigTOMLRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDaemonBackupRPC(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	dataDir := filepath.Join(dir, "data")
+	socketPath := filepath.Join(dir, "core.sock")
+
+	if err := FirstRun(cfgPath, dataDir, false, false); err != nil {
+		t.Fatalf("FirstRun: %v", err)
+	}
+
+	cfg, secrets, err := LoadConfigWithSecrets(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfigWithSecrets: %v", err)
+	}
+	cfg.Daemon.SocketPath = socketPath
+	cfg.Daemon.DataDir = dataDir
+	cfg.Backup.Enabled = false // avoid scheduled/startup backup racing the RPC under test
+	tomlData, err := BuildConfigTOML(*cfg, secrets)
+	if err != nil {
+		t.Fatalf("BuildConfigTOML: %v", err)
+	}
+	if err := os.WriteFile(cfgPath, tomlData, 0600); err != nil {
+		t.Fatalf("rewrite config: %v", err)
+	}
+
+	d, err := NewDaemon(cfgPath)
+	if err != nil {
+		t.Fatalf("NewDaemon: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = d.Shutdown(ctx)
+	}()
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- d.Serve() }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(socketPath); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for socket")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cl, err := client.NewClient(socketPath, secrets.UserToken)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer cl.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var result proto.DaemonBackupResult
+	if err := cl.Call(ctx, proto.MethodDaemonBackup, nil, &result); err != nil {
+		t.Fatalf("daemon.backup: %v", err)
+	}
+	if result.Path == "" {
+		t.Fatal("expected backup path in result")
+	}
+	if !result.Verified {
+		t.Fatal("expected verified=true")
+	}
+	if _, err := os.Stat(result.Path); err != nil {
+		t.Fatalf("backup file missing at %s: %v", result.Path, err)
+	}
+	if !strings.Contains(result.Path, filepath.Join(dataDir, "backups")) {
+		t.Errorf("backup path %q not under backups dir", result.Path)
+	}
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Serve exited early: %v", err)
+		}
+	default:
+	}
+}
+
 func TestBackupManager(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
@@ -461,7 +548,7 @@ func TestBackupManager(t *testing.T) {
 
 	bm := NewBackupManager(cdb.Writer, DefaultConfig().Backup, dataDir)
 
-	if err := bm.RunBackup(); err != nil {
+	if _, err := bm.RunBackup(); err != nil {
 		t.Fatalf("RunBackup: %v", err)
 	}
 
@@ -683,7 +770,7 @@ func TestBackupPrune(t *testing.T) {
 	bm := NewBackupManager(cdb.Writer, cfg.Backup, dataDir)
 
 	for i := 0; i < 4; i++ {
-		if err := bm.RunBackup(); err != nil {
+		if _, err := bm.RunBackup(); err != nil {
 			t.Fatalf("backup %d: %v", i, err)
 		}
 	}
