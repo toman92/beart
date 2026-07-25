@@ -16,6 +16,20 @@ const (
 	ServerVersion = "0.1.0"
 )
 
+func (c *connection) serverInfoName() string {
+	if c.server.Name != "" {
+		return c.server.Name
+	}
+	return ServerName
+}
+
+func (c *connection) serverInfoVersion() string {
+	if c.server.Version != "" {
+		return c.server.Version
+	}
+	return ServerVersion
+}
+
 func (c *connection) handleHello(req proto.Request) {
 	var params proto.SessionHelloParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -41,7 +55,7 @@ func (c *connection) handleHello(req proto.Request) {
 
 	result := proto.SessionReadyResult{
 		ProtocolVersion: params.ProtocolVersion,
-		Server:          proto.ServerInfo{Name: ServerName, Version: ServerVersion},
+		Server:          proto.ServerInfo{Name: c.serverInfoName(), Version: c.serverInfoVersion()},
 		Actor:           actor,
 	}
 	resp, err := proto.NewSuccessResponse(req.ID, result)

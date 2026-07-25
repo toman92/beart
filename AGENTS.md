@@ -5,6 +5,7 @@ go build ./...
 go build ./cmd/beartd/
 go build ./cmd/beart/
 go build ./cmd/beart-mcp/
+go build ./cmd/beart-server/
 cargo build
 cargo build --release
 

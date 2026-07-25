@@ -21,6 +21,8 @@ type Server struct {
 	conns          map[*connection]struct{}
 	ctx            context.Context
 	cancel         context.CancelFunc
+	Name           string
+	Version        string
 }
 
 func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limits Limits) (*Server, error) {
@@ -53,6 +55,11 @@ func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limi
 		return nil, err
 	}
 
+	return NewServerWithListener(listener, handler, tv, limits), nil
+}
+
+// NewServerWithListener serves framed JSON-RPC on an existing listener (unix or TLS).
+func NewServerWithListener(listener net.Listener, handler proto.Handler, tv TokenValidator, limits Limits) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{
 		handler:        handler,
@@ -62,7 +69,9 @@ func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limi
 		conns:          make(map[*connection]struct{}),
 		ctx:            ctx,
 		cancel:         cancel,
-	}, nil
+		Name:           ServerName,
+		Version:        ServerVersion,
+	}
 }
 
 func (s *Server) Addr() net.Addr {
