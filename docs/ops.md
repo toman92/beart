@@ -106,25 +106,50 @@ A single command bootstraps everything:
 Idempotent: if already initialized, `init` reports so and refuses to overwrite secrets
 unless `--force` (with a confirmation).
 
-## 4. Backups & durability (D-23)
+## 4. Backups & durability (D-23, BRT-36)
 
-- **Online backup** via the SQLite Online Backup API: on startup (cheap, consistent) +
+- **Online backup** via SQLite `VACUUM INTO`: on startup (cheap, consistent) +
   on the configured cron schedule (default weekly Sunday 03:00) + on `beart backup`.
 - **Retention**: keep last `keep` (default 8); older pruned; backups 0600 in
   `~/.local/share/local-tracker/backups/data-<ISO8601>.db`.
 - **Integrity**: each backup verified immediately — `PRAGMA integrity_check` +
-  `audit.verify` — before considered good; corrupt backups logged + skipped (not
-  counted toward retention).
+  HMAC audit chain verify — before considered good; corrupt backups logged + removed
+  (not counted toward retention).
 - **Restore**: `beart restore <snapshot>` — stops the daemon (via systemd or by being
   the only writer), replaces `data.db` (renames old to `.bak`), restarts; warns if the
   target DB is newer than the snapshot (prompts for `--force`).
 - Config: `backup.enabled`, `backup.schedule`, `backup.keep`.
-- Roadmap: offsite sync (restic/rclone) — not v1.
+- **Offsite (opt-in, default off)** — `[offsite]` after local verify succeeds:
+  - `backend = "restic"` (preferred; native encryption) or `"rclone"`
+  - Push runs **after** the backup lock is released (never holds the writer path)
+  - **D-CN-09:** `include_config = true` by default — stages `config.toml` (HMAC key /
+    user token) into the encrypted restic snapshot. Treat restic password / rclone
+    credentials with the same care as the HMAC key.
+  - For **rclone**, set `assume_encrypted = true` and use an encrypted remote
+    (e.g. rclone crypt) when shipping key material.
+  - Local backup succeeds even if offsite fails; `beart backup` exits non-zero on
+    offsite failure so schedulers notice. `daemon.status` exposes `last_offsite`.
 - **Never live-sync the data directory** (Syncthing / Dropbox / shared folders on
   `data.db`). That is unsupported and unsafe (SQLite corruption + audit chain break).
   Use online backups for durability and [`beart-server`](cloud/README.md) for
   multi-device / cloud agents. `beart doctor` warns if sync markers appear under the
   data dir.
+
+### Offsite example (restic → S3)
+
+```toml
+[offsite]
+enabled = true
+backend = "restic"
+repository = "s3:my-bucket/beart-backups"
+password_file = "/home/you/.config/local-tracker/restic.pw"
+include_config = true
+timeout = "30m"
+```
+
+Ensure `restic` is on `PATH` (or set `binary`). Init the repo once (`restic init`)
+outside Beart. Restores: `restic restore` the snapshot, then `beart restore` the
+`data.db` file; restore `config.toml` beside it if included.
 
 ## 5. Logging & observability (D-24)
 

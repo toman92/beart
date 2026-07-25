@@ -46,6 +46,15 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Backup.Keep != 8 {
 		t.Errorf("expected backup.keep=8, got %d", cfg.Backup.Keep)
 	}
+	if cfg.Offsite.Enabled {
+		t.Errorf("expected offsite.enabled=false by default")
+	}
+	if cfg.Offsite.Backend != "restic" {
+		t.Errorf("expected offsite.backend=restic, got %s", cfg.Offsite.Backend)
+	}
+	if cfg.Offsite.IncludeConfigEffective() != true {
+		t.Errorf("expected offsite.include_config default true (D-CN-09)")
+	}
 	if cfg.Logging.Level != "info" {
 		t.Errorf("expected logging.level=info, got %s", cfg.Logging.Level)
 	}
@@ -152,6 +161,16 @@ func TestValidateConfigErrors(t *testing.T) {
 			name:   "backup keep too high",
 			config: `[backup]` + "\n" + `keep = 9999`,
 			errMsg: "backup.keep",
+		},
+		{
+			name: "offsite restic missing repository",
+			config: `[offsite]` + "\n" + `enabled = true` + "\n" + `backend = "restic"` + "\n" + `password_file = "/tmp/pw"`,
+			errMsg: "offsite.repository",
+		},
+		{
+			name: "offsite rclone without assume_encrypted",
+			config: `[offsite]` + "\n" + `enabled = true` + "\n" + `backend = "rclone"` + "\n" + `remote_path = "crypt:bucket/beart"`,
+			errMsg: "offsite.assume_encrypted",
 		},
 		{
 			name:   "invalid nesting depth",
@@ -548,7 +567,7 @@ func TestBackupManager(t *testing.T) {
 
 	bm := NewBackupManager(cdb.Writer, DefaultConfig().Backup, dataDir)
 
-	if _, err := bm.RunBackup(); err != nil {
+	if _, err := bm.RunBackup(context.Background()); err != nil {
 		t.Fatalf("RunBackup: %v", err)
 	}
 
@@ -770,7 +789,7 @@ func TestBackupPrune(t *testing.T) {
 	bm := NewBackupManager(cdb.Writer, cfg.Backup, dataDir)
 
 	for i := 0; i < 4; i++ {
-		if _, err := bm.RunBackup(); err != nil {
+		if _, err := bm.RunBackup(context.Background()); err != nil {
 			t.Fatalf("backup %d: %v", i, err)
 		}
 	}

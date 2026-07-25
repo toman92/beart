@@ -428,7 +428,8 @@ func handleBackup(args []string, jsonOut bool) {
 	defer c.Close()
 
 	var result proto.DaemonBackupResult
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Offsite push (restic/rclone) may take longer than a local VACUUM.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
 	if err := c.Call(ctx, proto.MethodDaemonBackup, nil, &result); err != nil {
@@ -441,6 +442,14 @@ func handleBackup(args []string, jsonOut bool) {
 		return
 	}
 	fmt.Printf("Backup completed successfully.\n  path: %s\n  verified: %v\n", result.Path, result.Verified)
+	if result.Offsite != nil && result.Offsite.Attempted {
+		if result.Offsite.OK {
+			fmt.Printf("  offsite: ok (%s)\n", result.Offsite.Backend)
+		} else {
+			fmt.Printf("  offsite: FAILED (%s): %s\n", result.Offsite.Backend, result.Offsite.Error)
+			os.Exit(1)
+		}
+	}
 }
 
 func handleRestore(args []string, jsonOut bool) {

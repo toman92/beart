@@ -23,6 +23,22 @@ enabled = true
 schedule = "0 3 * * 0"          # weekly Sunday 03:00
 keep = 8
 
+# Opt-in offsite push after a verified local backup (BRT-36). Default off.
+# restic encrypts natively. rclone requires assume_encrypted when include_config
+# (key material / D-CN-09) — use rclone crypt or SSE-encrypted storage.
+# [offsite]
+# enabled = false
+# backend = "restic"               # restic | rclone
+# repository = "s3:bucket/beart"   # restic -r
+# password_file = "/path/to/restic.pw"
+# # password_env = "RESTIC_PASSWORD"
+# # remote_path = "crypt:bucket/beart"  # rclone
+# # assume_encrypted = true             # required for rclone + include_config
+# include_config = true            # D-CN-09: ship config.toml (HMAC/token) encrypted
+# timeout = "30m"
+# # binary = ""                    # optional path to restic/rclone
+# # tags = ["prod"]
+
 [logging]
 level = "info"                  # debug | info | warn | error
 format = "json"                 # json | logfmt

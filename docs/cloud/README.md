@@ -1,11 +1,11 @@
 # Cloud-native Beart — planning index
 
-> **Status:** revised plan ready for user review (BRT-92). **No cloud feature implementation started.**
-> **Date:** 2026-07-25 (revision 2 — “do it right first time”)
+> **Status:** Option G build in progress (BRT-75). Planning locked (BRT-92).
+> **Date:** 2026-07-26
 > **Parent issue:** [BRT-92](https://localhost/BRT-92) (planning epic)
 > **Primary product epic:** [BRT-75](https://localhost/BRT-75) (`beart-server`)
 > **Locked baseline:** D-31 + `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`
-> **Locked decisions:** see [AGENT_MEMORY.md](AGENT_MEMORY.md) § Decisions (D-CN-01…D-CN-08)
+> **Locked decisions:** see [AGENT_MEMORY.md](AGENT_MEMORY.md) § Decisions (D-CN-01…D-CN-09)
 
 This folder is the working set for making Beart **secure and production-grade** for **multi-machine** and **cloud-agent** use while preserving **local-first** personal mode (offline, no mandatory account, small footprint, single-writer integrity).
 

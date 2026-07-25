@@ -148,7 +148,7 @@ Never log tokens/keys (D-24). Redact server and client logs.
 
 ### Ops & secrets
 
-- [ ] Backups encrypted when offsite; restore requires authorization. (**BRT-36**)
+- [x] Backups encrypted when offsite; restore requires authorization. (**BRT-36** — `[offsite]` restic/rclone; key material via `include_config`)
 - [x] Docs state Syncthing/`data.db` sync is unsupported and unsafe. (**BRT-94**)
 - [x] Doctor checks: TLS cert validity / handshake when `BEART_REMOTE` set + listen-safety hint (**BRT-106**); token/config file perms + sync markers (**BRT-94**/102)
 - [x] Rate limits apply to remote connections.
