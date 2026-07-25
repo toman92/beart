@@ -189,9 +189,86 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 	}
 
 	checks = append(checks, doctorMCPProcessCheck())
+	checks = append(checks, doctorSecretPermsCheck(configPath, dbPath)...)
+	checks = append(checks, doctorUnsafeSyncCheck(dataDir))
 
 	_ = filepath.Clean(socketPath)
 	return checks
+}
+
+// syncMarkers are best-effort hints that a folder sync tool is targeting the data dir.
+var syncMarkers = []string{
+	".stfolder",    // Syncthing
+	".stversions",  // Syncthing versioning
+	".dropbox",     // Dropbox
+	".dropbox.cache",
+	".sync",        // generic / Resilio-style
+	".csync_journal.db",
+}
+
+func doctorUnsafeSyncCheck(dataDir string) doctorCheck {
+	found := findSyncMarkers(dataDir)
+	if len(found) == 0 {
+		return doctorCheck{
+			Name:   "data sync safety",
+			OK:     true,
+			Detail: "no sync markers under data dir (do not Syncthing data.db; see docs/usage.md)",
+		}
+	}
+	return doctorCheck{
+		Name:    "data sync safety",
+		OK:      true,
+		Warning: true,
+		Detail: fmt.Sprintf(
+			"found %v under %s — live sync of data.db is unsupported and unsafe; use beart backup or beart-server (docs/cloud/)",
+			found, dataDir,
+		),
+	}
+}
+
+func findSyncMarkers(dataDir string) []string {
+	var found []string
+	for _, name := range syncMarkers {
+		p := filepath.Join(dataDir, name)
+		if _, err := os.Stat(p); err == nil {
+			found = append(found, name)
+		}
+	}
+	// Also check parent: users sometimes sync ~/.local/share/local-tracker's parent.
+	parent := filepath.Dir(dataDir)
+	if parent != "" && parent != dataDir && parent != "." && parent != "/" {
+		for _, name := range []string{".stfolder", ".dropbox"} {
+			p := filepath.Join(parent, name)
+			if _, err := os.Stat(p); err == nil {
+				found = append(found, "parent/"+name)
+			}
+		}
+	}
+	return found
+}
+
+func doctorSecretPermsCheck(configPath, dbPath string) []doctorCheck {
+	var out []doctorCheck
+	out = append(out, checkFileMode("config perms", configPath, 0600))
+	out = append(out, checkFileMode("database perms", dbPath, 0600))
+	return out
+}
+
+func checkFileMode(name, path string, want os.FileMode) doctorCheck {
+	info, err := os.Stat(path)
+	if err != nil {
+		return doctorCheck{Name: name, OK: true, Warning: true, Detail: path + " not found (skip)"}
+	}
+	mode := info.Mode().Perm()
+	if mode&^want != 0 {
+		return doctorCheck{
+			Name:    name,
+			OK:      true,
+			Warning: true,
+			Detail:  fmt.Sprintf("%s mode %04o; prefer %04o (secrets)", path, mode, want),
+		}
+	}
+	return doctorCheck{Name: name, OK: true, Detail: fmt.Sprintf("%s %04o", path, mode)}
 }
 
 func socketDialOK(socketPath string) bool {
