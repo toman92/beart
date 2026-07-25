@@ -16,13 +16,13 @@ import (
 )
 
 type BackupManager struct {
-	mu        sync.Mutex
-	db        *sql.DB
-	cfg       BackupConfig
-	dataDir   string
-	cron      *cron.Cron
-	lastAt    string
-	lastOK    bool
+	mu      sync.Mutex
+	db      *sql.DB
+	cfg     BackupConfig
+	dataDir string
+	cron    *cron.Cron
+	lastAt  string
+	lastOK  bool
 }
 
 func NewBackupManager(db *sql.DB, cfg BackupConfig, dataDir string) *BackupManager {
@@ -39,13 +39,13 @@ func (bm *BackupManager) Start() {
 		return
 	}
 
-	if err := bm.RunBackup(); err != nil {
+	if _, err := bm.RunBackup(); err != nil {
 		slog.Warn("startup_backup_failed", "error", err.Error())
 	}
 
 	bm.cron = cron.New(cron.WithParser(cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)))
 	if _, err := bm.cron.AddFunc(bm.cfg.Schedule, func() {
-		if err := bm.RunBackup(); err != nil {
+		if _, err := bm.RunBackup(); err != nil {
 			slog.Error("scheduled_backup_failed", "error", err.Error())
 		}
 	}); err != nil {
@@ -68,13 +68,13 @@ func (bm *BackupManager) LastBackup() (string, bool) {
 	return bm.lastAt, bm.lastOK
 }
 
-func (bm *BackupManager) RunBackup() error {
+func (bm *BackupManager) RunBackup() (string, error) {
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
 
 	backupDir := filepath.Join(bm.dataDir, "backups")
 	if err := os.MkdirAll(backupDir, 0700); err != nil {
-		return fmt.Errorf("create backup dir: %w", err)
+		return "", fmt.Errorf("create backup dir: %w", err)
 	}
 
 	ts := time.Now().UTC().Format("2006-01-02T150405.000Z")
@@ -84,14 +84,14 @@ func (bm *BackupManager) RunBackup() error {
 		bm.lastAt = ts
 		bm.lastOK = false
 		LogBackupResult(false, backupPath, 0, err.Error())
-		return fmt.Errorf("create backup: %w", err)
+		return "", fmt.Errorf("create backup: %w", err)
 	}
 
 	info, err := os.Stat(backupPath)
 	if err != nil {
 		bm.lastAt = ts
 		bm.lastOK = false
-		return fmt.Errorf("stat backup: %w", err)
+		return "", fmt.Errorf("stat backup: %w", err)
 	}
 
 	backupDB, err := sql.Open("sqlite", backupPath)
@@ -100,7 +100,7 @@ func (bm *BackupManager) RunBackup() error {
 		bm.lastOK = false
 		os.Remove(backupPath)
 		LogBackupResult(false, backupPath, 0, err.Error())
-		return fmt.Errorf("open backup for verify: %w", err)
+		return "", fmt.Errorf("open backup for verify: %w", err)
 	}
 
 	var integrityCheck string
@@ -110,7 +110,7 @@ func (bm *BackupManager) RunBackup() error {
 		bm.lastAt = ts
 		bm.lastOK = false
 		LogBackupResult(false, backupPath, 0, "integrity check failed: "+integrityCheck)
-		return fmt.Errorf("backup integrity check failed: %s", integrityCheck)
+		return "", fmt.Errorf("backup integrity check failed: %s", integrityCheck)
 	}
 	backupDB.Close()
 
@@ -121,7 +121,7 @@ func (bm *BackupManager) RunBackup() error {
 	bm.lastAt = ts
 	bm.lastOK = true
 	LogBackupResult(true, backupPath, info.Size(), "")
-	return nil
+	return backupPath, nil
 }
 
 func (bm *BackupManager) createBackup(path string) error {

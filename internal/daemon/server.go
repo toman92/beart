@@ -57,10 +57,10 @@ func NewDaemon(cfgPath string) (*Daemon, error) {
 	}
 
 	d := &Daemon{
-		cfg:       cfg,
-		secrets:   secrets,
-		pidLock:   pidLock,
-		startedAt: time.Now(),
+		cfg:         cfg,
+		secrets:     secrets,
+		pidLock:     pidLock,
+		startedAt:   time.Now(),
 		chainStatus: "ok",
 	}
 
@@ -222,6 +222,9 @@ func (d *Daemon) Handle(ctx context.Context, rc proto.RequestContext, req proto.
 	if req.Method == proto.MethodDaemonStatus {
 		return d.handleDaemonStatus(ctx, rc, req)
 	}
+	if req.Method == proto.MethodDaemonBackup {
+		return d.handleDaemonBackup(ctx, rc, req)
+	}
 
 	if d.readOnly && !isReadMethod(req.Method) {
 		return nil, proto.ErrAuditTamper("daemon is in read-only mode due to chain integrity failure")
@@ -298,6 +301,25 @@ func (d *Daemon) handleDaemonStatus(ctx context.Context, rc proto.RequestContext
 	return replyJSON(result)
 }
 
+func (d *Daemon) handleDaemonBackup(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	if d.backupManager == nil {
+		return nil, proto.ErrInternal("backup manager not initialized")
+	}
+
+	path, err := d.backupManager.RunBackup()
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+
+	at, ok := d.backupManager.LastBackup()
+	result := proto.DaemonBackupResult{
+		Path:     path,
+		Verified: ok,
+		At:       at,
+	}
+	return replyJSON(result)
+}
+
 func (d *Daemon) setConnCount(n int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -331,5 +353,3 @@ func TokenValidatorFromStore(store *core.Store, readers []*sql.DB) ipc.TokenVali
 		return *actor, nil
 	}
 }
-
-
