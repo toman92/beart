@@ -1,0 +1,15 @@
+# Minimal production image for beart-server (TLS required).
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/beart-server ./cmd/beart-server/
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/beart-server /usr/local/bin/beart-server
+USER nonroot:nonroot
+VOLUME ["/var/lib/beart-server"]
+EXPOSE 8443
+ENTRYPOINT ["/usr/local/bin/beart-server"]
+CMD ["-listen", "0.0.0.0:8443", "-data-dir", "/var/lib/beart-server", "-tenant", "default", "-tls-cert", "/etc/beart-server/tls/cert.pem", "-tls-key", "/etc/beart-server/tls/key.pem"]

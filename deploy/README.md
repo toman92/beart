@@ -8,11 +8,13 @@ MCP server (beart-mcp), and TUI.
 - Linux with **systemd** (user-level service management)
 - Go 1.22+ (only if building from source)
 
-## Quick Install
+## Quick Install (personal mode)
 
 ```bash
 curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
 ```
+
+**Connected mode (`beart-server`):** see [SERVER.md](SERVER.md) (Docker Compose + systemd, TLS required, durable host).
 
 Or download and inspect first:
 
