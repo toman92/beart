@@ -19,7 +19,13 @@ type conn struct {
 }
 
 func dial(socketPath string, timeout time.Duration) (*conn, error) {
-	raw, err := net.DialTimeout("unix", socketPath, timeout)
+	cfg := DefaultUnixDialConfig(socketPath)
+	cfg.Timeout = timeout
+	return dialWithConfig(context.Background(), cfg)
+}
+
+func dialWithConfig(ctx context.Context, cfg DialConfig) (*conn, error) {
+	raw, err := Dial(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -70,4 +76,3 @@ func (c *conn) RemoteAddr() net.Addr {
 }
 
 var errConnClosed = errors.New("connection closed")
-

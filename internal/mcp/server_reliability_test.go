@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/proto"
 )
 
@@ -103,6 +104,7 @@ func TestInitializeWithoutDaemon(t *testing.T) {
 		tools:      make(map[string]*RegisteredTool),
 		token:      "bt_test",
 		socketPath: "/nonexistent/beart.sock",
+		dialCfg:    client.DefaultUnixDialConfig("/nonexistent/beart.sock"),
 	}
 
 	req := &proto.Request{

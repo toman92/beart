@@ -30,6 +30,7 @@ type Server struct {
 	ready      bool
 	token      string
 	socketPath string
+	dialCfg    client.DialConfig
 
 	keepaliveStop chan struct{}
 	keepaliveDone chan struct{}
@@ -51,17 +52,18 @@ func (s *Server) Run() error {
 		return fmt.Errorf("BEART_AGENT_TOKEN environment variable not set")
 	}
 
-	socketPath := os.Getenv("BEART_SOCKET_PATH")
-	if socketPath == "" {
-		runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
-		if runtimeDir == "" {
-			return fmt.Errorf("neither BEART_SOCKET_PATH nor XDG_RUNTIME_DIR is set")
-		}
-		socketPath = runtimeDir + "/local-tracker/core.sock"
+	dialCfg, err := client.DialConfigFromEnv()
+	if err != nil {
+		return err
 	}
 
 	s.token = token
-	s.socketPath = socketPath
+	s.dialCfg = dialCfg
+	if dialCfg.Network == client.NetworkUnix {
+		s.socketPath = dialCfg.Address
+	} else {
+		s.socketPath = dialCfg.Address // host:port for logging
+	}
 
 	RegisterTools(s)
 	s.resources = NewResourcesHandler(s)
@@ -252,9 +254,13 @@ func (s *Server) handleToolsCall(ctx context.Context, req *proto.Request) error 
 }
 
 func (s *Server) connect() error {
-	cl, err := client.NewClient(s.socketPath, s.token)
+	cl, err := client.NewClientDial(s.dialCfg, s.token)
 	if err != nil {
-		return fmt.Errorf("failed to connect to local tracker daemon at %s: %w\nPlease ensure the daemon is running using 'beartd daemon' or 'systemctl --user start beart-daemon'", s.socketPath, err)
+		target := s.socketPath
+		if s.dialCfg.Network == client.NetworkTLS {
+			return fmt.Errorf("failed to connect to beart-server at %s: %w\nCheck BEART_REMOTE and that the server is reachable", target, err)
+		}
+		return fmt.Errorf("failed to connect to local tracker daemon at %s: %w\nPlease ensure the daemon is running using 'beartd daemon' or 'systemctl --user start beart-daemon'", target, err)
 	}
 
 	hadClient := false

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/proto"
 )
 
@@ -29,6 +30,7 @@ func TestCallDaemonReconnectLive(t *testing.T) {
 		tools:      make(map[string]*RegisteredTool),
 		token:      token,
 		socketPath: socketPath,
+		dialCfg:    client.DefaultUnixDialConfig(socketPath),
 	}
 	t.Cleanup(s.Close)
 
