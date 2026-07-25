@@ -20,6 +20,7 @@ This folder is the working set for making Beart **secure and production-grade** 
 | [05-ux-local-cloud.md](05-ux-local-cloud.md) | Seamless CLI/MCP/TUI; cloud agent + multi-device story |
 | [06-gap-analysis-grill.md](06-gap-analysis-grill.md) | Risks, decisions answered, residual questions, security grill |
 | [07-phased-implementation-plan.md](07-phased-implementation-plan.md) | **Build order** toward the final system (not throwaway MVP) |
+| [08-migration.md](08-migration.md) | Personal → `beart-server` promote (audit chain + two-writer rules) |
 | [AGENT_MEMORY.md](AGENT_MEMORY.md) | Decisions, invariants, file pointers for coder agents |
 
 ## Related plans / specs

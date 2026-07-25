@@ -53,7 +53,8 @@ CLI/TUI status: `connection: personal|connected`, latency, actor name, server id
 
 **Not supported:** editing offline on two personal daemons then merging.
 
-**Promote:** `beart server promote` / export-import from personal DB → server tenant (exact CLI locked in implementation issue).
+**Promote:** `beart server promote --server-data-dir DIR` copies personal `data.db` + HMAC key
+into an empty server tenant (audit chain preserved). See [08-migration.md](08-migration.md).
 
 ## 5. Failure modes (must degrade honestly)
 
