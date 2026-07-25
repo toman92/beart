@@ -191,10 +191,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Modify: config schema, backup post-success hook
 - Issue: BRT-36
 
-- [ ] **Step 1: `[offsite]` opt-in**
-- [ ] **Step 2: After verified backup, restic/rclone**
-- [ ] **Step 3: Include encrypted key material per D-CN-09**
-- [ ] **Step 4: Never hold writer lock during upload**
+- [x] **Step 1: `[offsite]` opt-in**
+- [x] **Step 2: After verified backup, restic/rclone**
+- [x] **Step 3: Include encrypted key material per D-CN-09**
+- [x] **Step 4: Never hold writer lock during upload**
 - [ ] **Step 5: Move to review**
 
 ---

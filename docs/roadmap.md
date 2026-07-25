@@ -46,8 +46,8 @@
 
 ### Distribution & ops
 - **Distro packaging** — Arch AUR, Fedora COPR, Debian/PPA.
-- **Offsite backup sync** — restic/rclone to cloud/S3 (Phase 1 only; see
-  `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`).
+- **Offsite backup sync** — shipped opt-in `[offsite]` restic/rclone (BRT-36); see
+  `docs/ops.md` § Backups.
 - **Prometheus metrics** endpoint (beyond journald + `daemon.status`).
 - **Generated protocol bindings** — from a schema (e.g. JSON Schema / protobuf) to Go +
   Rust, replacing the hand-maintained `tui/proto` mirror.

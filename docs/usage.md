@@ -714,6 +714,20 @@ beart backup
 # Backup created: ~/.local/share/local-tracker/backups/data-2026-06-21T0300Z.db
 ```
 
+### Offsite (optional)
+
+Add `[offsite]` to `config.toml` (default off). After a verified local backup, Beart
+shells out to `restic` or `rclone` (external binaries — not vendored). See `docs/ops.md`.
+
+```toml
+[offsite]
+enabled = true
+backend = "restic"
+repository = "s3:my-bucket/beart-backups"
+password_file = "~/.config/local-tracker/restic.pw"
+include_config = true   # D-CN-09: include HMAC/token material (encrypted by restic)
+```
+
 ### Restore
 
 ```bash
@@ -744,7 +758,7 @@ Safe alternatives:
 
 | Goal | Do this instead |
 |------|-----------------|
-| Offsite durability | `beart backup` + encrypted offsite (BRT-36 / restic) of **backup snapshots** |
+| Offsite durability | `beart backup` + opt-in `[offsite]` restic/rclone (BRT-36; includes config per D-CN-09) |
 | Second laptop / cloud agents | Connected mode: thin clients → **`beart-server`** ([Option G](cloud/README.md)) |
 | Read-only reporting later | One-way replica epic (BRT-74) — not live multi-writer sync |
 

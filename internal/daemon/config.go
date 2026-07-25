@@ -13,18 +13,18 @@ import (
 )
 
 type DaemonConfig struct {
-	SocketPath    string        `toml:"socket_path"`
-	DataDir       string        `toml:"data_dir"`
-	IdleTimeout   Duration      `toml:"idle_timeout"`
-	MaxConnections int          `toml:"max_connections"`
-	RequestTimeout Duration    `toml:"request_timeout"`
+	SocketPath     string   `toml:"socket_path"`
+	DataDir        string   `toml:"data_dir"`
+	IdleTimeout    Duration `toml:"idle_timeout"`
+	MaxConnections int      `toml:"max_connections"`
+	RequestTimeout Duration `toml:"request_timeout"`
 }
 
 type LimitsConfig struct {
-	FrameMax         Size     `toml:"frame_max"`
-	BodyMax          Size     `toml:"body_max"`
-	TitleMax         int      `toml:"title_max"`
-	MaxNestingDepth  int      `toml:"max_nesting_depth"`
+	FrameMax        Size `toml:"frame_max"`
+	BodyMax         Size `toml:"body_max"`
+	TitleMax        int  `toml:"title_max"`
+	MaxNestingDepth int  `toml:"max_nesting_depth"`
 }
 
 type RateLimitConfig struct {
@@ -36,6 +36,22 @@ type BackupConfig struct {
 	Enabled  bool   `toml:"enabled"`
 	Schedule string `toml:"schedule"`
 	Keep     int    `toml:"keep"`
+}
+
+// OffsiteConfig controls optional post-backup push to restic/rclone (BRT-36).
+// Default disabled. Credentials are as sensitive as the HMAC key.
+type OffsiteConfig struct {
+	Enabled         bool     `toml:"enabled"`
+	Backend         string   `toml:"backend"`          // restic | rclone
+	Repository      string   `toml:"repository"`       // restic -r
+	RemotePath      string   `toml:"remote_path"`      // rclone destination
+	PasswordFile    string   `toml:"password_file"`    // restic --password-file
+	PasswordEnv     string   `toml:"password_env"`     // env var name (default RESTIC_PASSWORD)
+	Binary          string   `toml:"binary"`           // optional path override
+	IncludeConfig   *bool    `toml:"include_config"`   // nil → true (D-CN-09)
+	AssumeEncrypted bool     `toml:"assume_encrypted"` // required for rclone when include_config
+	Timeout         Duration `toml:"timeout"`
+	Tags            []string `toml:"tags"` // restic tags (beart always added)
 }
 
 type LoggingConfig struct {
@@ -50,19 +66,20 @@ type PolicyConfig struct {
 }
 
 type SecurityConfig struct {
-	HMACKeyFile          string `toml:"hmac_key_file"`
-	FailClosedOnTamper   bool   `toml:"fail_closed_on_tamper"`
-	AuditVerifySchedule  string `toml:"audit_verify_schedule"`
+	HMACKeyFile         string `toml:"hmac_key_file"`
+	FailClosedOnTamper  bool   `toml:"fail_closed_on_tamper"`
+	AuditVerifySchedule string `toml:"audit_verify_schedule"`
 }
 
 type Config struct {
-	Daemon   DaemonConfig   `toml:"daemon"`
-	Limits   LimitsConfig   `toml:"limits"`
+	Daemon    DaemonConfig    `toml:"daemon"`
+	Limits    LimitsConfig    `toml:"limits"`
 	RateLimit RateLimitConfig `toml:"rate_limit"`
-	Backup   BackupConfig   `toml:"backup"`
-	Logging  LoggingConfig  `toml:"logging"`
-	Policy   PolicyConfig   `toml:"policy"`
-	Security SecurityConfig `toml:"security"`
+	Backup    BackupConfig    `toml:"backup"`
+	Offsite   OffsiteConfig   `toml:"offsite"`
+	Logging   LoggingConfig   `toml:"logging"`
+	Policy    PolicyConfig    `toml:"policy"`
+	Security  SecurityConfig  `toml:"security"`
 }
 
 type Duration struct {
@@ -132,17 +149,17 @@ func parseSize(s string) (int64, error) {
 func DefaultConfig() Config {
 	return Config{
 		Daemon: DaemonConfig{
-			SocketPath:      "",
-			DataDir:         "",
-			IdleTimeout:     Duration{5 * time.Minute},
-			MaxConnections:  64,
-			RequestTimeout:  Duration{30 * time.Second},
+			SocketPath:     "",
+			DataDir:        "",
+			IdleTimeout:    Duration{5 * time.Minute},
+			MaxConnections: 64,
+			RequestTimeout: Duration{30 * time.Second},
 		},
 		Limits: LimitsConfig{
-			FrameMax:         Size{4 * 1024 * 1024},
-			BodyMax:          Size{64 * 1024},
-			TitleMax:         512,
-			MaxNestingDepth:  10,
+			FrameMax:        Size{4 * 1024 * 1024},
+			BodyMax:         Size{64 * 1024},
+			TitleMax:        512,
+			MaxNestingDepth: 10,
 		},
 		RateLimit: RateLimitConfig{
 			Enabled:              false,
@@ -152,6 +169,12 @@ func DefaultConfig() Config {
 			Enabled:  true,
 			Schedule: "0 3 * * 0",
 			Keep:     8,
+		},
+		Offsite: OffsiteConfig{
+			Enabled:     false,
+			Backend:     "restic",
+			PasswordEnv: "RESTIC_PASSWORD",
+			Timeout:     Duration{30 * time.Minute},
 		},
 		Logging: LoggingConfig{
 			Level:  "info",
@@ -163,9 +186,9 @@ func DefaultConfig() Config {
 			ForbidDoneToBacklog:       true,
 		},
 		Security: SecurityConfig{
-			HMACKeyFile:          "",
-			FailClosedOnTamper:   false,
-			AuditVerifySchedule:  "0 4 * * *",
+			HMACKeyFile:         "",
+			FailClosedOnTamper:  false,
+			AuditVerifySchedule: "0 4 * * *",
 		},
 	}
 }
@@ -253,6 +276,9 @@ func validateConfig(cfg *Config) error {
 	if cfg.Backup.Keep < 1 || cfg.Backup.Keep > 1000 {
 		return fmt.Errorf("backup.keep: must be 1-1000, got %d", cfg.Backup.Keep)
 	}
+	if err := validateOffsiteConfig(&cfg.Offsite); err != nil {
+		return err
+	}
 	validLevels := map[string]bool{"debug": true, "info": true, "warn": true, "error": true}
 	if !validLevels[cfg.Logging.Level] {
 		return fmt.Errorf("logging.level: must be one of debug|info|warn|error, got %q", cfg.Logging.Level)
@@ -264,6 +290,46 @@ func validateConfig(cfg *Config) error {
 	validACP := map[string]bool{"review": true, "done": true, "off": true}
 	if !validACP[cfg.Policy.DefaultAutoCompleteParent] {
 		return fmt.Errorf("policy.default_auto_complete_parent: must be review|done|off, got %q", cfg.Policy.DefaultAutoCompleteParent)
+	}
+	return nil
+}
+
+func (c OffsiteConfig) IncludeConfigEffective() bool {
+	if c.IncludeConfig == nil {
+		return true // D-CN-09 default
+	}
+	return *c.IncludeConfig
+}
+
+func validateOffsiteConfig(cfg *OffsiteConfig) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	backend := strings.ToLower(strings.TrimSpace(cfg.Backend))
+	if backend == "" {
+		backend = "restic"
+		cfg.Backend = backend
+	}
+	switch backend {
+	case "restic":
+		if strings.TrimSpace(cfg.Repository) == "" {
+			return fmt.Errorf("offsite.repository: required when offsite.enabled and backend=restic")
+		}
+		if strings.TrimSpace(cfg.PasswordFile) == "" && strings.TrimSpace(cfg.PasswordEnv) == "" {
+			return fmt.Errorf("offsite.password_file or offsite.password_env: required for restic")
+		}
+	case "rclone":
+		if strings.TrimSpace(cfg.RemotePath) == "" {
+			return fmt.Errorf("offsite.remote_path: required when offsite.enabled and backend=rclone")
+		}
+		if cfg.IncludeConfigEffective() && !cfg.AssumeEncrypted {
+			return fmt.Errorf("offsite.assume_encrypted: must be true when backend=rclone and include_config (key material must land on an encrypted remote, e.g. rclone crypt)")
+		}
+	default:
+		return fmt.Errorf("offsite.backend: must be restic|rclone, got %q", cfg.Backend)
+	}
+	if cfg.Timeout.Duration <= 0 {
+		cfg.Timeout = Duration{30 * time.Minute}
 	}
 	return nil
 }

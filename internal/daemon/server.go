@@ -21,6 +21,7 @@ const Version = "0.1.0"
 type Daemon struct {
 	mu            sync.Mutex
 	cfg           *Config
+	cfgPath       string
 	secrets       *FirstRunSecrets
 	db            *core.DB
 	store         *core.Store
@@ -58,6 +59,7 @@ func NewDaemon(cfgPath string) (*Daemon, error) {
 
 	d := &Daemon{
 		cfg:         cfg,
+		cfgPath:     ResolveConfigPath(cfgPath),
 		secrets:     secrets,
 		pidLock:     pidLock,
 		startedAt:   time.Now(),
@@ -184,7 +186,14 @@ func (d *Daemon) makeTokenValidator() ipc.TokenValidator {
 }
 
 func (d *Daemon) startBackupScheduler() {
-	d.backupManager = NewBackupManager(d.db.Writer, d.cfg.Backup, ResolveDataDir(d.cfg.Daemon.DataDir))
+	d.backupManager = NewBackupManagerWithOptions(BackupManagerOptions{
+		DB:         d.db.Writer,
+		Backup:     d.cfg.Backup,
+		Offsite:    d.cfg.Offsite,
+		DataDir:    ResolveDataDir(d.cfg.Daemon.DataDir),
+		ConfigPath: d.cfgPath,
+		HMACKey:    d.secrets.HMACKey,
+	})
 	d.backupManager.Start()
 }
 
@@ -296,6 +305,7 @@ func (d *Daemon) handleDaemonStatus(ctx context.Context, rc proto.RequestContext
 		SchemaVersion:        schemaVersion,
 		ChainStatus:          d.chainStatus,
 		ProtocolVersionRange: [2]int{proto.ProtocolVersionMin, proto.ProtocolVersionMax},
+		LastOffsite:          offsiteInfoFromResult(d.backupManager.LastOffsite()),
 	}
 
 	return replyJSON(result)
@@ -306,7 +316,7 @@ func (d *Daemon) handleDaemonBackup(ctx context.Context, rc proto.RequestContext
 		return nil, proto.ErrInternal("backup manager not initialized")
 	}
 
-	path, err := d.backupManager.RunBackup()
+	path, err := d.backupManager.RunBackup(ctx)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
 	}
@@ -316,8 +326,22 @@ func (d *Daemon) handleDaemonBackup(ctx context.Context, rc proto.RequestContext
 		Path:     path,
 		Verified: ok,
 		At:       at,
+		Offsite:  offsiteInfoFromResult(d.backupManager.LastOffsite()),
 	}
 	return replyJSON(result)
+}
+
+func offsiteInfoFromResult(r OffsitePushResult) *proto.OffsiteBackupInfo {
+	if !r.Attempted && r.Error == "" && r.Backend == "" {
+		return nil
+	}
+	info := &proto.OffsiteBackupInfo{
+		Attempted: r.Attempted,
+		OK:        r.OK,
+		Backend:   r.Backend,
+		Error:     r.Error,
+	}
+	return info
 }
 
 func (d *Daemon) setConnCount(n int) {

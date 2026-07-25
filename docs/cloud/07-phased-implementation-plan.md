@@ -111,14 +111,14 @@ Demoted: home-PC relay epic (BRT-73) — **not** on this critical path.
 
 | Work | Issue | Acceptance |
 |------|-------|------------|
-| `[offsite]` + restic/rclone | **BRT-36** | Opt-in; after integrity; encrypted; includes key material per D-CN-09 |
+| `[offsite]` + restic/rclone | **BRT-36** | Opt-in; after integrity+chain verify; encrypted; includes key material per D-CN-09; push outside writer lock |
 
 ## M8 — Multi-human auth
 
 | Work | Issue | Acceptance |
 |------|-------|------------|
-| Bootstrap admin + human actors | **BRT-105** | Beyond single admin agent |
-| OIDC (later within M8) | **BRT-105** | Optional IdP |
+| Bootstrap admin + human actors | **BRT-105** | Beyond single admin agent — **done** (token humans) |
+| OIDC (later within M8) | **BRT-108** | Optional IdP follow-on |
 
 ## M9 — Hosted-ready / far
 

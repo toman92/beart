@@ -3,7 +3,7 @@
 > **For implementing/coder agents.** Read before any cloud/server/sync work.
 > Canonical planning index: `docs/cloud/README.md`
 > Planning issue: **BRT-92**. Primary product epic: **BRT-75** (`beart-server`).
-> **Do not implement connected-mode features until user approves revised `docs/cloud/`.**
+> Build order: `docs/cloud/07-phased-implementation-plan.md`. M0–M6 and M8 (token humans) largely shipped; M7 offsite = **BRT-36**; OIDC = **BRT-108**.
 
 ## Decisions (treat as law until user revises)
 
@@ -45,7 +45,7 @@
 
 | Area | Paths |
 |------|-------|
-| Daemon open/backup | `internal/core/db.go`, `internal/daemon/backup.go`, `internal/daemon/server.go` |
+| Daemon open/backup/offsite | `internal/core/db.go`, `internal/daemon/backup.go`, `internal/daemon/offsite.go`, `internal/daemon/server.go` |
 | IPC UDS | `internal/ipc/server.go`, `internal/client/conn.go` |
 | Auth hello | `internal/ipc/session.go` |
 | MCP dial | `internal/mcp/server.go` |
@@ -56,7 +56,7 @@
 ## Gotchas
 
 - `scripts/sync_tracker` is **label maintenance**, not product sync.
-- `beart backup` may call missing `daemon.backup` RPC — fix BRT-93.
+- `beart backup` triggers `daemon.backup` (BRT-93); optional `[offsite]` push is BRT-36.
 - `search_issues` can E_INTERNAL on some FTS queries (**BRT-91** CRITICAL) — fix in parallel; do not revert unrelated WIP.
 - systemd `RestrictAddressFamilies=AF_UNIX` on personal daemon — do not “fix” remote by opening `beartd` to TCP.
 - README still says absolute “No cloud” — update only after user approves messaging.

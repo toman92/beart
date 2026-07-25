@@ -14,6 +14,7 @@ Read that file before implementing `beart-server`, remote dial, sync, offsite ba
 - Multi-device = both clients → same server; effort must not drive choice (D-CN-03).
 - Timeline irrelevant; no security shortcuts (D-CN-04).
 - Primary epic: **BRT-75**. Planning: **BRT-92**. BRT-73 demoted. Fix **BRT-91** in parallel.
+- Offsite durability: **BRT-36** (`[offsite]` restic/rclone). OIDC follow-on: **BRT-108**.
 
 ## Full memory + invariants
 
