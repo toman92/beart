@@ -1,0 +1,39 @@
+[Unit]
+Description=Beart connected-mode server (beart-server)
+Documentation=https://github.com/toman92/beart/blob/master/docs/cloud/08-migration.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=beart
+Group=beart
+# Default: loopback only. Override via drop-in if you terminate TLS elsewhere.
+ExecStart=/usr/local/bin/beart-server -listen 127.0.0.1:8443 -data-dir /var/lib/beart-server -tenant default -tls-cert /etc/beart-server/tls/cert.pem -tls-key /etc/beart-server/tls/key.pem
+Restart=on-failure
+RestartSec=5
+
+# Least privilege — TLS over TCP only (no ambient caps).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/beart-server
+ReadOnlyPaths=/etc/beart-server
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
