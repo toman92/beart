@@ -135,10 +135,10 @@ Never log tokens/keys (D-24). Redact server and client logs.
 
 ### Authn / authz
 
-- [ ] User/personal token never required in cloud MCP config. (docs + UX: **BRT-97**)
+- [x] User/personal token never required in cloud MCP config. (docs + UX: **BRT-97** — `beart mcp config` / cloud-agent guides)
 - [x] Compromised cloud token → revoke disables actor; no HMAC key exposure. (session re-check on each RPC)
 - [x] Caps enforced only on server; deny-set tested for destructive methods.
-- [ ] Admin actions audited with distinct actor. (**BRT-105**)
+- [x] Admin actions audited with distinct actor. (**BRT-105** — `human_token_issued` / human mutations)
 
 ### Isolation & integrity
 

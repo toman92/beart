@@ -16,8 +16,8 @@
 - Keep personal `beartd` systemd unit `AF_UNIX`-only.
 - **D-CN-01:** Build order stages the final system — no temporary relay product.
 - **D-CN-02:** Do not depend on sleeping home PC for cloud agents.
-- Do not start M2+ connected-mode code until user approves revised `docs/cloud/`.
-- Fix CRITICAL BRT-91 in parallel; do not revert/interfere with that WIP.
+- Do not resurrect Option C relay MVP; connected-mode code for M2+ is already the Option G path (approved).
+- CRITICAL BRT-91 is fixed; do not reintroduce FTS hyphen bugs.
 - Perf budgets in `docs/testing.md` remain binding for personal `beartd`.
 - Security acceptance criteria in `docs/cloud/03-security-model.md` §10 are mandatory before calling connected mode done.
 - Do not commit unless user asks (Beart workflow).
@@ -49,11 +49,11 @@
 - Consumes: existing Search / FTS MATCH API
 - Produces: hyphenated / OR queries return empty or hits, never `E_INTERNAL`
 
-- [ ] **Step 1: Reproduce** hyphenated/`device` FTS failure
-- [ ] **Step 2: Write failing regression test**
-- [ ] **Step 3: Run — expect FAIL**
-- [ ] **Step 4: Fix FTS escaping/tokenization**
-- [ ] **Step 5: Run — expect PASS; move BRT-91 to review**
+- [x] **Step 1: Reproduce** hyphenated/`device` FTS failure
+- [x] **Step 2: Write failing regression test**
+- [x] **Step 3: Run — expect FAIL**
+- [x] **Step 4: Fix FTS escaping/tokenization**
+- [x] **Step 5: Run — expect PASS; move BRT-91 to review**
 
 Run: `go test ./internal/core/ -count=1 -timeout 60s`
 
@@ -66,10 +66,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Test: integration over UDS
 - Issue: BRT-93
 
-- [ ] **Step 1: Failing integration test** for `daemon.backup`
-- [ ] **Step 2: Register method + handler**
-- [ ] **Step 3: `beart backup` succeeds with daemon up**
-- [ ] **Step 4: Move BRT-93 to review**
+- [x] **Step 1: Failing integration test** for `daemon.backup`
+- [x] **Step 2: Register method + handler**
+- [x] **Step 3: `beart backup` succeeds with daemon up**
+- [x] **Step 4: Move BRT-93 to review**
 
 ---
 
@@ -79,9 +79,9 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Modify: `docs/usage.md`, `docs/ops.md`, optional doctor
 - Issue: BRT-94
 
-- [ ] **Step 1: Document** Syncthing/`data.db` sync unsupported
-- [ ] **Step 2: Optional doctor hint**
-- [ ] **Step 3: Move BRT-94 to review**
+- [x] **Step 1: Document** Syncthing/`data.db` sync unsupported
+- [x] **Step 2: Optional doctor hint**
+- [x] **Step 3: Move BRT-94 to review**
 
 ---
 
@@ -94,10 +94,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 **Interfaces:**
 - Produces: `Dial(ctx, DialConfig) (net.Conn, error)` with `Network` (`unix`|`tls`) + address + TLS config
 
-- [ ] **Step 1: Introduce DialConfig; unix behavior identical**
-- [ ] **Step 2: Route MCP/CLI through DialConfig**
-- [ ] **Step 3: `go test ./internal/client/ ./internal/mcp/ ./... -count=1 -timeout 120s`**
-- [ ] **Step 4: Move BRT-95 to review**
+- [x] **Step 1: Introduce DialConfig; unix behavior identical**
+- [x] **Step 2: Route MCP/CLI through DialConfig**
+- [x] **Step 3: `go test ./internal/client/ ./internal/mcp/ ./... -count=1 -timeout 120s`**
+- [x] **Step 4: Move BRT-95 to review**
 
 ---
 
@@ -112,11 +112,11 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Produces: TLS listener accepting framed JSON-RPC; sole writer; SQLite-per-tenant open
 - Consumes: DialConfig TLS from Task 4
 
-- [ ] **Step 1: Failing integration test** — TLS client `session.hello` + `issue.create`
-- [ ] **Step 2: Minimal server** — TLS, one tenant DB, capability enforcement
-- [ ] **Step 3: Audit actor_id** correct for agent token
-- [ ] **Step 4: Personal beartd still AF_UNIX-only**
-- [ ] **Step 5: Move issue to review**
+- [x] **Step 1: Failing integration test** — TLS client `session.hello` + `issue.create`
+- [x] **Step 2: Minimal server** — TLS, one tenant DB, capability enforcement
+- [x] **Step 3: Audit actor_id** correct for agent token
+- [x] **Step 4: Personal beartd still AF_UNIX-only**
+- [x] **Step 5: Move issue to review**
 
 ---
 
@@ -126,10 +126,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Create: server security tests covering `docs/cloud/03-security-model.md` §10
 - Issue: new child under BRT-75
 
-- [ ] **Step 1: Tests for** no cleartext; revoke; deny-set; tenant isolation fixture; refuse plaintext listen
-- [ ] **Step 2: Rate limit remote connections**
-- [ ] **Step 3: All §10 items checked or explicitly deferred with issue**
-- [ ] **Step 4: Move to review**
+- [x] **Step 1: Tests for** no cleartext; revoke; deny-set; tenant isolation fixture; refuse plaintext listen
+- [x] **Step 2: Rate limit remote connections**
+- [x] **Step 3: All §10 items checked or explicitly deferred with issue**
+- [x] **Step 4: Move to review**
 
 ---
 
@@ -139,10 +139,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Create: export/import or `beart server promote` path
 - Issue: new child under BRT-75
 
-- [ ] **Step 1: Spec audit-chain semantics** for promote (document in issue + docs)
-- [ ] **Step 2: Implement export/import** without two-writer hazard
-- [ ] **Step 3: Integration test** round-trip subset of issues/comments/labels
-- [ ] **Step 4: Move to review**
+- [x] **Step 1: Spec audit-chain semantics** for promote (document in issue + docs)
+- [x] **Step 2: Implement export/import** without two-writer hazard
+- [x] **Step 3: Integration test** round-trip subset of issues/comments/labels
+- [x] **Step 4: Move to review**
 
 ---
 
@@ -153,10 +153,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Optionally: `beart mcp config --remote`
 - Issues: BRT-97 (rewritten) + guide child
 
-- [ ] **Step 1: Document** server deploy + `agent add cursor-cloud` + revoke
-- [ ] **Step 2: Second-laptop** connected-mode guide
-- [ ] **Step 3: MCP config** emits `BEART_REMOTE` + agent token shape
-- [ ] **Step 4: Move to review**
+- [x] **Step 1: Document** server deploy + `agent add cursor-cloud` + revoke
+- [x] **Step 2: Second-laptop** connected-mode guide
+- [x] **Step 3: MCP config** emits `BEART_REMOTE` + agent token shape
+- [x] **Step 4: Move to review**
 
 ---
 
@@ -166,9 +166,9 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Create: `test/server_integration_test.go` (or under `internal/server`)
 - Issues: BRT-99, BRT-100 (rewritten)
 
-- [ ] **Step 1: Mutation via TLS** attributes correct actor_id
-- [ ] **Step 2: Kill server mid-request** → clean error; personal UDS still works
-- [ ] **Step 3: Move to review**
+- [x] **Step 1: Mutation via TLS** attributes correct actor_id
+- [x] **Step 2: Kill server mid-request** → clean error; personal UDS still works
+- [x] **Step 3: Move to review**
 
 ---
 
@@ -178,10 +178,10 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - Create: `deploy/docker-compose.yml`, `deploy/systemd/beart-server.service`
 - Issue: new child under BRT-75
 
-- [ ] **Step 1: Secure-by-default compose** (TLS required)
-- [ ] **Step 2: systemd unit** with least privilege
-- [ ] **Step 3: Docs link from usage**
-- [ ] **Step 4: Move to review**
+- [x] **Step 1: Secure-by-default compose** (TLS required)
+- [x] **Step 2: systemd unit** with least privilege
+- [x] **Step 3: Docs link from usage**
+- [x] **Step 4: Move to review**
 
 ---
 
@@ -195,7 +195,7 @@ Run: `go test ./internal/core/ -count=1 -timeout 60s`
 - [x] **Step 2: After verified backup, restic/rclone**
 - [x] **Step 3: Include encrypted key material per D-CN-09**
 - [x] **Step 4: Never hold writer lock during upload**
-- [ ] **Step 5: Move to review**
+- [x] **Step 5: Move to review**
 
 ---
 
@@ -231,6 +231,4 @@ No TBD architecture gates remain; residual preferences in `docs/cloud/06-gap-ana
 
 Plan complete and saved to `docs/superpowers/plans/2026-07-25-cloud-native.md`.
 
-**Do not execute** connected-mode tasks until user approves revised `docs/cloud/`.
-
-When approved, recommended execution: **Subagent-Driven** starting Task 1 (BRT-91, if not already done) then Task 2–4, then Task 5 (`beart-server` skeleton).
+**Status:** Tasks 1–11 implemented (connected-mode MVP). Epic **BRT-75** and doctor follow-up **BRT-106** await user verification. Remaining Option G backlog: **BRT-108** (OIDC), **BRT-78/74/76** (far).

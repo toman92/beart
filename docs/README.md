@@ -39,9 +39,9 @@ these docs where they conflict.
 | [ops.md](ops.md) | Backups, logging, config schema, CLI, first-run, versioning, distribution |
 | [testing.md](testing.md) | Test strategy, CI pipeline, performance/footprint budgets |
 | [roadmap.md](roadmap.md) | Post-v1 roadmap and open risks to watch |
-| [cloud/](cloud/README.md) | **Cloud-native planning** (BRT-92): analysis, options, security, phased plan |
+| [cloud/](cloud/README.md) | **Cloud-native / connected mode** (Option G, BRT-75): analysis, security, deploy, phased plan |
 | [superpowers/specs/2026-06-22-long-term-product-vision.md](superpowers/specs/2026-06-22-long-term-product-vision.md) | Approved long-term vision (D-31) |
-| [superpowers/plans/2026-07-25-cloud-native.md](superpowers/plans/2026-07-25-cloud-native.md) | Cloud-native implementation plan (relay MVP) |
+| [superpowers/plans/2026-07-25-cloud-native.md](superpowers/plans/2026-07-25-cloud-native.md) | Cloud-native implementation plan (Option G / `beart-server`) |
 
 ## One-line summary of what changed from the original sketch
 
