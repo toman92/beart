@@ -303,6 +303,29 @@ forbid_done_to_backlog = true
 }
 
 func connectDaemon() (*client.Client, error) {
+	if remote := strings.TrimSpace(os.Getenv("BEART_REMOTE")); remote != "" {
+		dialCfg, err := client.ParseRemoteURL(remote)
+		if err != nil {
+			return nil, fmt.Errorf("BEART_REMOTE: %w", err)
+		}
+		token := os.Getenv("BEART_AGENT_TOKEN")
+		if token == "" {
+			cfg, err := loadConfig()
+			if err != nil {
+				return nil, fmt.Errorf("load config: %w", err)
+			}
+			token = cfg.Security.UserToken
+		}
+		if token == "" {
+			return nil, fmt.Errorf("no token for remote dial; set BEART_AGENT_TOKEN or run 'beart init'")
+		}
+		c, err := client.NewClientDial(dialCfg, token)
+		if err != nil {
+			return nil, fmt.Errorf("connect: %w", err)
+		}
+		return c, nil
+	}
+
 	cfg, err := loadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
@@ -310,7 +333,7 @@ func connectDaemon() (*client.Client, error) {
 	if cfg.Security.UserToken == "" {
 		return nil, fmt.Errorf("no user token in config; run 'beart init' first")
 	}
-	c, err := client.NewClient(cfg.Daemon.SocketPath, cfg.Security.UserToken)
+	c, err := client.NewClientDial(client.DefaultUnixDialConfig(cfg.Daemon.SocketPath), cfg.Security.UserToken)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
@@ -379,12 +402,12 @@ func handleStatus(args []string, jsonOut bool) {
 	}
 
 	printKV(map[string]string{
-		"Version":         status.Version,
-		"Uptime":          fmt.Sprintf("%ds", status.UptimeSeconds),
-		"Connections":     fmt.Sprintf("%d", status.ConnCount),
-		"DB Size":         fmt.Sprintf("%d bytes", status.DBSizeBytes),
-		"Schema Version":  fmt.Sprintf("%d", status.SchemaVersion),
-		"Chain Status":    status.ChainStatus,
+		"Version":        status.Version,
+		"Uptime":         fmt.Sprintf("%ds", status.UptimeSeconds),
+		"Connections":    fmt.Sprintf("%d", status.ConnCount),
+		"DB Size":        fmt.Sprintf("%d bytes", status.DBSizeBytes),
+		"Schema Version": fmt.Sprintf("%d", status.SchemaVersion),
+		"Chain Status":   status.ChainStatus,
 	})
 }
 
@@ -396,11 +419,11 @@ func handleBackup(args []string, jsonOut bool) {
 	}
 	defer c.Close()
 
-	var result json.RawMessage
+	var result proto.DaemonBackupResult
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if err := c.Call(ctx, "daemon.backup", nil, &result); err != nil {
+	if err := c.Call(ctx, proto.MethodDaemonBackup, nil, &result); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
@@ -409,7 +432,7 @@ func handleBackup(args []string, jsonOut bool) {
 		printJSON(result)
 		return
 	}
-	fmt.Println("Backup completed successfully.")
+	fmt.Printf("Backup completed successfully.\n  path: %s\n  verified: %v\n", result.Path, result.Verified)
 }
 
 func handleRestore(args []string, jsonOut bool) {
@@ -813,10 +836,10 @@ func handleConfigShow(args []string, jsonOut bool) {
 		return
 	}
 	printKV(map[string]string{
-		"daemon.socket_path": cfg.Daemon.SocketPath,
-		"daemon.data_dir":    cfg.Daemon.DataDir,
-		"security.token":     redactToken(cfg.Security.UserToken),
-		"security.hmac_key":  redactKey(cfg.Security.HMACKey),
+		"daemon.socket_path":  cfg.Daemon.SocketPath,
+		"daemon.data_dir":     cfg.Daemon.DataDir,
+		"security.token":      redactToken(cfg.Security.UserToken),
+		"security.hmac_key":   redactKey(cfg.Security.HMACKey),
 		"security.install_id": cfg.Security.InstallID,
 	})
 }
@@ -1953,5 +1976,3 @@ WantedBy=default.target
 	exec.Command("systemctl", "--user", "daemon-reload").Run()
 	return nil
 }
-
-

@@ -10,9 +10,9 @@ import (
 )
 
 var (
-	defaultDialTimeout      = 5 * time.Second
-	defaultRequestTimeout   = 30 * time.Second
-	defaultProtocolVersion  = 1
+	defaultDialTimeout     = 5 * time.Second
+	defaultRequestTimeout  = 30 * time.Second
+	defaultProtocolVersion = 1
 )
 
 type Client struct {
@@ -23,17 +23,26 @@ type Client struct {
 }
 
 func NewClient(socketPath string, token string) (*Client, error) {
-	return newClient(socketPath, token, defaultProtocolVersion)
+	return NewClientDial(DefaultUnixDialConfig(socketPath), token)
+}
+
+// NewClientDial connects using DialConfig (unix personal mode or TLS connected mode).
+func NewClientDial(cfg DialConfig, token string) (*Client, error) {
+	return newClientDial(cfg, token, defaultProtocolVersion)
 }
 
 func newClient(socketPath string, token string, protocolVersion int) (*Client, error) {
-	c, err := dial(socketPath, defaultDialTimeout)
+	return newClientDial(DefaultUnixDialConfig(socketPath), token, protocolVersion)
+}
+
+func newClientDial(cfg DialConfig, token string, protocolVersion int) (*Client, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRequestTimeout)
+	defer cancel()
+
+	c, err := dialWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("dial: %w", err)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultRequestTimeout)
-	defer cancel()
 
 	sess, err := handshake(ctx, c, token, protocolVersion)
 	if err != nil {
