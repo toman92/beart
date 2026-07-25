@@ -1,0 +1,20 @@
+# Example Caddyfile using the community **layer4** app (stock Caddy HTTP
+# reverse_proxy cannot terminate Beart — the protocol is raw TLS + framed
+# JSON-RPC, not HTTP).
+#
+# Prefer nginx stream or HAProxy (same directory) unless you already run
+# Caddy with the layer4 plugin.
+#
+# Clients: BEART_REMOTE=tls://beart.example.com:443
+
+{
+	layer4 {
+		:443 {
+			route {
+				proxy {
+					upstream 127.0.0.1:8443
+				}
+			}
+		}
+	}
+}

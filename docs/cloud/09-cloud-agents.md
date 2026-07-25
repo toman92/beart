@@ -1,10 +1,11 @@
 # 09 — Cloud agents & multi-device connected mode
 
-> Parent: **BRT-97** / epic **BRT-75**. Deploy: [../deploy/SERVER.md](../../deploy/SERVER.md). Migrate: [08-migration.md](08-migration.md).
+> Parent: **BRT-97** / epic **BRT-75**.
+> **User guide:** [../self-host.md](../self-host.md) · Deploy notes: [../../deploy/SERVER.md](../../deploy/SERVER.md) · Migrate: [08-migration.md](08-migration.md).
 
 ## Goal
 
-Cursor cloud agents and a second laptop talk to the **same** `beart-server` over TLS using **dedicated agent tokens**. Personal user tokens never leave the operator machine / never go into cloud MCP env.
+Cursor cloud agents and a second laptop talk to the **same** `beart-server` over TLS using **dedicated agent tokens** (Option G — shared projects). Personal user tokens never leave the operator machine / never go into cloud MCP env.
 
 ## 1. Mint a cloud agent (against the server)
 

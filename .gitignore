@@ -28,3 +28,9 @@ backups/
 *~
 .idea/
 .vscode/
+
+# Self-host secrets (never commit)
+deploy/.env
+deploy/tls/*.pem
+deploy/tls/*.key
+deploy/data/

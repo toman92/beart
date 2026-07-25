@@ -1,4 +1,6 @@
 # Minimal production image for beart-server (TLS required).
+# Settings via flags or env: BEART_LISTEN, BEART_DATA_DIR, BEART_TENANT,
+# BEART_TLS_CERT, BEART_TLS_KEY (flags override env).
 FROM golang:1.25-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -11,5 +13,9 @@ COPY --from=build /out/beart-server /usr/local/bin/beart-server
 USER nonroot:nonroot
 VOLUME ["/var/lib/beart-server"]
 EXPOSE 8443
+ENV BEART_LISTEN=0.0.0.0:8443 \
+    BEART_DATA_DIR=/var/lib/beart-server \
+    BEART_TENANT=default \
+    BEART_TLS_CERT=/etc/beart-server/tls/cert.pem \
+    BEART_TLS_KEY=/etc/beart-server/tls/key.pem
 ENTRYPOINT ["/usr/local/bin/beart-server"]
-CMD ["-listen", "0.0.0.0:8443", "-data-dir", "/var/lib/beart-server", "-tenant", "default", "-tls-cert", "/etc/beart-server/tls/cert.pem", "-tls-key", "/etc/beart-server/tls/key.pem"]

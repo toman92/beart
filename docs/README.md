@@ -10,6 +10,7 @@ secure, low-footprint, maintainable, extensible, with a solid roadmap.
 | Doc | Scope |
 |-----|-------|
 | **[../README.md](../README.md)** | Project overview, quick start, features, architecture summary |
+| **[self-host.md](self-host.md)** | Secure self-host: humans + cloud agents on one `beart-server` (Option G) |
 | **[usage.md](usage.md)** | Full usage guide: CLI commands, TUI keybindings, agent setup, workflows |
 | **[../deploy/README.md](../deploy/README.md)** | Installation, systemd, config, backups, troubleshooting |
 

@@ -1,6 +1,7 @@
 # 10 — Multi-human auth on beart-server
 
-> Parent: **BRT-105** / epic **BRT-75**. Agents: [09-cloud-agents.md](09-cloud-agents.md).
+> Parent: **BRT-105** / epic **BRT-75**.
+> **User guide:** [../self-host.md](../self-host.md) · Agents: [09-cloud-agents.md](09-cloud-agents.md).
 > **Personal `beartd`:** unchanged — still one local user from `beart init`. No OAuth on personal.
 
 ## Model
