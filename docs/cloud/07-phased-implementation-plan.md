@@ -2,7 +2,7 @@
 
 > Parent: **BRT-92**. Detailed tasks: `docs/superpowers/plans/2026-07-25-cloud-native.md`.
 > **This is a build order for the final Option G system — not a throwaway MVP plan.**
-> Do not start connected-mode feature code until user approves this revised planning set.
+> **Status:** M0–M7 and M8 (token humans) implemented; epic **BRT-75** in review. Remaining: OIDC (**BRT-108**), far M9.
 
 ## Build order vs throwaway MVP
 
@@ -148,8 +148,13 @@ BRT-78 ◀──── design constraints from M2–M3; ops later
 - Perf: p99 mutation via TLS within budget; personal daemon budgets unchanged.
 - Fuzz: framing on TLS path.
 
-## Suggested first build-order milestone (after approval)
+## Milestone status (2026-07-26)
 
-**M0 + M1 + start M2:** reliability fixes, dial seam, then **BRT-101** `beart-server` TLS skeleton with agent-token hello — the first permanent piece of the final system (not a relay shortcut).
+| Milestone | Status |
+|-----------|--------|
+| M0–M6 | **Shipped** (BRT-91/93–95, 101–104, 97/99/100) |
+| M7 offsite | **Shipped** (BRT-36) |
+| M8 token humans | **Shipped** (BRT-105); OIDC = BRT-108 backlog |
+| M9 hosted / replica / bi-di | **Deferred** (BRT-78 / 74 / 76) |
 
-Order: **BRT-91 (parallel) → BRT-93 → BRT-95 → BRT-101**.
+User verification still open: **BRT-106** (doctor TLS) and epic **BRT-75** close.

@@ -3,7 +3,8 @@
 > **For implementing/coder agents.** Read before any cloud/server/sync work.
 > Canonical planning index: `docs/cloud/README.md`
 > Planning issue: **BRT-92**. Primary product epic: **BRT-75** (`beart-server`).
-> Build order: `docs/cloud/07-phased-implementation-plan.md`. M0–M6 and M8 (token humans) largely shipped; M7 offsite = **BRT-36**; OIDC = **BRT-108**.
+> **Status (2026-07-26):** Option G connected-mode MVP is **implemented**; epic BRT-75 in **review**.
+> Build order: `docs/cloud/07-phased-implementation-plan.md`. M0–M7 + M8 token-humans shipped; OIDC = **BRT-108** (backlog).
 
 ## Decisions (treat as law until user revises)
 
@@ -51,41 +52,43 @@
 | MCP dial | `internal/mcp/server.go` |
 | Vision / ADR | `docs/decisions.md` D-31, `docs/superpowers/specs/2026-06-22-long-term-product-vision.md` |
 | This plan | `docs/cloud/*`, `docs/superpowers/plans/2026-07-25-cloud-native.md` |
-| Future server | `cmd/beart-server/` (to create), reuse `internal/core` |
+| Connected server | `cmd/beart-server/`, `internal/server/` — reuses `internal/core` |
 
 ## Gotchas
 
 - `scripts/sync_tracker` is **label maintenance**, not product sync.
 - `beart backup` triggers `daemon.backup` (BRT-93); optional `[offsite]` push is BRT-36.
-- `search_issues` can E_INTERNAL on some FTS queries (**BRT-91** CRITICAL) — fix in parallel; do not revert unrelated WIP.
 - systemd `RestrictAddressFamilies=AF_UNIX` on personal daemon — do not “fix” remote by opening `beartd` to TCP.
-- README still says absolute “No cloud” — update only after user approves messaging.
 - Restoring same backup on two running writers = unsupported.
 - **Do not** resurrect Option C relay MVP as the plan.
+- OIDC is **BRT-108** backlog — token humans (BRT-105) are enough for multi-human MVP.
 
 ## Issue keys quick map
 
 | Key | Meaning |
 |-----|---------|
-| BRT-92 | Planning docs (this effort) |
-| BRT-75 | **Primary** — `beart-server` / connected mode |
-| BRT-91 | CRITICAL search FTS (parallel) |
+| BRT-92 | Planning docs (done) |
+| BRT-75 | **Primary** — `beart-server` / connected mode (MVP → review) |
+| BRT-91 | CRITICAL search FTS (done) |
 | BRT-73 | **Demoted** — optional local expose (not architecture) |
-| BRT-36 | Offsite backup |
-| BRT-74 | Read replica (complementary) |
+| BRT-36 | Offsite backup (done) |
+| BRT-74 | Read replica (complementary, backlog) |
 | BRT-76 | Peer bi-di federation (far) |
 | BRT-78 | Official hosted (same binary; later) |
-| BRT-93 | Fix `daemon.backup` RPC |
-| BRT-94 | Unsafe multi-writer sync docs/doctor |
-| BRT-95 | Client DialConfig seam |
+| BRT-93 | Fix `daemon.backup` RPC (done) |
+| BRT-94 | Unsafe multi-writer sync docs/doctor (done) |
+| BRT-95 | Client DialConfig seam (done) |
 | BRT-96, 98 | Cancelled relay shortcuts |
-| BRT-97, 99, 100 | Rewritten toward server path (execute with BRT-75) |
-| BRT-101 | Server TLS skeleton + SQLite-per-tenant |
-| BRT-102 | Security acceptance suite (§10) |
-| BRT-103 | Personal→server migration |
-| BRT-104 | Secure Docker + systemd deploy |
-| BRT-105 | Multi-human auth (bootstrap → OIDC) |
+| BRT-97, 99, 100 | Server path UX/tests (done; historically under BRT-73 tree) |
+| BRT-101 | Server TLS skeleton + SQLite-per-tenant (done) |
+| BRT-102 | Security acceptance suite (§10) (done) |
+| BRT-103 | Personal→server migration (done) |
+| BRT-104 | Secure Docker + systemd deploy (done) |
+| BRT-105 | Multi-human token auth (done); OIDC → BRT-108 |
+| BRT-106 | Doctor TLS/remote checks (review) |
+| BRT-108 | OIDC/IdP (backlog) |
+| BRT-109 | Docs status + README messaging |
 
 ## When blocked
 
-If MCP returns Not connected / Connection closed / repeated failures: follow `.cursor/rules/beart-critical-reliability.mdc` — stop feature work, file CRITICAL, fix core first. Do not interfere with in-flight CRITICAL fixes (e.g. BRT-91) when doing planning.
+If MCP returns Not connected / Connection closed / repeated failures: follow `.cursor/rules/beart-critical-reliability.mdc` — stop feature work, file CRITICAL, fix core first.

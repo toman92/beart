@@ -54,15 +54,13 @@
 - **Physical purge of tombstones** — admin op to hard-delete soft-deleted rows
   post-backup, with careful chain re-linking + re-verify (see `audit-and-deletion.md §8`).
 
-### Long-term federation (Tier 3+, optional)
-- **Agent relay** — remote MCP hosts reach local `beartd` (tunnel/Tailscale).
-- **One-way read replica** — read-only mirror for cloud agents; local stays sole writer.
-- **Reference federation server (`beart-server`)** — self-hosted team mode; same JSON-RPC
-  over TLS.
-- **Official optional hosted** — deferred until self-host is mature (not required).
-
-See `docs/superpowers/specs/2026-06-22-long-term-product-vision.md` for tiers, BRT-36
-evolution, and revised non-goals.
+### Connected mode & federation
+- **`beart-server` connected mode** — **shipped MVP** (BRT-75): TLS sole writer, promote, Docker/systemd, multi-human tokens, cloud-agent MCP. See `docs/cloud/`.
+- **OIDC/IdP for humans** — follow-on (**BRT-108**); token humans already work.
+- **Official optional hosted** — same binary later (**BRT-78**); not required.
+- **One-way read replica** — complementary later (**BRT-74**).
+- **Peer bi-di federation** — far (**BRT-76**); not required if server is sole writer.
+- **Optional local-daemon expose** — demoted (**BRT-73**); not the product path.
 
 ## 2. Open risks to watch
 

@@ -4,7 +4,7 @@ A local-native issue tracker for Linux. Plan and track issues across projects �
 
 > **Beart** (pronounced *byart*) is an Irish word meaning *plan*, *measure*, *action*, or *step* — a fitting name for a tool about planning and tracking work. Pronounced like "Bart" with a subtle *y* sound after the *b*.
 
-Beart is a lightweight, secure, offline-first issue tracker that runs entirely on your machine. No cloud, no account, no telemetry. It's designed to be heavily used by AI agents via a robust [MCP](https://modelcontextprotocol.io) implementation, while remaining a fast, keyboard-driven tool for humans.
+Beart is a lightweight, secure, offline-first issue tracker that runs on your machine by default — **no mandatory cloud, no account, no telemetry**. Optional self-hosted **connected mode** (`beart-server`) adds multi-device and cloud-agent access over TLS. It's designed to be heavily used by AI agents via a robust [MCP](https://modelcontextprotocol.io) implementation, while remaining a fast, keyboard-driven tool for humans.
 
 ```
 ┌───────────────┬─────────────────────────────────────┬──────────────────────┐
@@ -26,7 +26,7 @@ Beart is a lightweight, secure, offline-first issue tracker that runs entirely o
 
 ## Why Beart?
 
-- **Local-first**: All data in a single SQLite file under `~/.local/share/`. No server, no cloud, no network calls. Your data is yours.
+- **Local-first**: Personal mode keeps all data in a single SQLite file under `~/.local/share/` — offline, no network required. Your data is yours. Multi-device / cloud agents use optional self-hosted [`beart-server`](docs/cloud/README.md) (not SaaS-by-default).
 - **Agent-native**: Built from the ground up for AI agent use via MCP. Per-agent authentication, capability-based authorization, full audit trail with attribution. Agents can create issues, manage state, add dependencies, comment, and search — all with fine-grained, recoverable error responses.
 - **Lightweight**: Pure-Go daemon (~12 MB static binary), zero runtime dependencies, < 30 MB RAM idle. Rust TUI with no GUI toolkit.
 - **Secure**: Per-agent API tokens, capability policies (agents can't delete projects or rewrite audit history), cryptographically audited activity log (HMAC-SHA256 tamper-evident chain), systemd sandboxing, file permissions locked down.
@@ -111,6 +111,7 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 | Component | Description | Binary |
 |-----------|-------------|--------|
 | **Daemon** (`beartd`) | The core: SQLite storage, state machine, audit chain, writer goroutine, IPC server. Runs as a systemd user service. | `beartd` |
+| **Server** (`beart-server`) | Optional connected mode: TLS sole-writer with SQLite-per-tenant for multi-device and cloud agents. Same JSON-RPC as local. | `beart-server` |
 | **CLI** (`beart`) | Full command-line interface for all operations: init, status, backups, agent management, CRUD for issues/projects/labels/iterations, search, audit verification. | `beart` |
 | **TUI** (`beart-tui`) | Terminal UI: 3-pane layout, command palette, 9 views, live updates, keyboard-driven. | `beart-tui` |
 | **MCP Server** (`beart-mcp`) | Stdio MCP server exposing ~20 tools + resources for AI agents. Spawned per-session by the MCP host. | `beart-mcp` |
@@ -157,12 +158,19 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 - **Rate limiting**: Configurable per-actor write rate limit
 
 ### Operations
-- **Automatic backups**: Online SQLite backups (weekly + on startup), integrity-checked, 8 retained by default
+- **Automatic backups**: Online SQLite backups (weekly + on startup), integrity-checked, 8 retained by default; optional encrypted `[offsite]` push via restic/rclone
 - **Structured logging**: journald with queryable fields, secrets redacted
 - **Forward-only migrations**: Schema evolves safely, composes across version jumps
-- **Health monitoring**: `beart status` reports version, uptime, connections, DB size, chain status, last backup
+- **Health monitoring**: `beart status` / `beart doctor` report version, uptime, connections, DB size, chain status, last backup; connected-mode TLS checks when `BEART_REMOTE` is set
+
+### Connected mode (optional)
+- Self-host **`beart-server`** on a durable host (VPS/NAS) — TLS 1.3, agent tokens, SQLite-per-tenant
+- Second laptop and Cursor cloud agents dial `BEART_REMOTE=tls://…` with a **dedicated agent token** (never the personal user token)
+- Promote personal data with `beart server promote` — see [docs/cloud/](docs/cloud/README.md)
 
 ## Architecture
+
+**Personal mode** (default):
 
 ```
 ┌──────────────┐     UDS (0600)     ┌──────────────────┐
@@ -177,7 +185,9 @@ Your agent can now create issues, manage state, add dependencies, comment, and s
 └──────────────┘                    └──────────────────┘
 ```
 
-All clients connect to the daemon over a Unix Domain Socket using JSON-RPC 2.0 with 4-byte length-prefixed framing. Every connection authenticates first (`session.hello` with a token); capabilities are enforced by the daemon.
+All personal clients connect over a Unix Domain Socket using JSON-RPC 2.0 with 4-byte length-prefixed framing. Every connection authenticates first (`session.hello` with a token); capabilities are enforced by the daemon.
+
+**Connected mode** (optional): the same clients set `BEART_REMOTE=tls://host:8443` and talk to self-hosted `beart-server` (sole writer, SQLite-per-tenant). See [docs/cloud/](docs/cloud/README.md).
 
 ## Documentation
 
@@ -194,7 +204,7 @@ All clients connect to the daemon over a Unix Domain Socket using JSON-RPC 2.0 w
 # Prerequisites: Go 1.22+, Rust (stable), Linux
 
 # Go binaries
-go build ./cmd/beartd ./cmd/beart ./cmd/beart-mcp
+go build ./cmd/beartd ./cmd/beart ./cmd/beart-mcp ./cmd/beart-server
 
 # TUI
 cargo build --release
@@ -219,6 +229,7 @@ go test -bench . ./internal/core/
 
 See [docs/roadmap.md](docs/roadmap.md) for the full roadmap. Highlights:
 
+- **Connected mode polish** — OIDC humans (BRT-108), optional hosted ops (BRT-78)
 - **GTK4 GUI** — native GNOME 50 board/timeline views, reusing the shared client crate
 - **Ed25519 signed audit** — exportable, third-party-verifiable audit logs
 - **macOS + Windows ports** — via the platform interface seam

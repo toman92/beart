@@ -45,4 +45,4 @@ beart agent revoke <agent-id>
 
 ## OIDC (follow-on)
 
-Password/token humans ship first. IdP/OIDC is a child of BRT-105 — not required for multi-laptop or cloud agents.
+Password/token humans ship first (**BRT-105** done). IdP/OIDC is tracked as **BRT-108** — not required for multi-laptop or cloud agents.
