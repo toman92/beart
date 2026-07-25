@@ -251,6 +251,10 @@ func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage, acto
 		return w.execAgentCreate(tx, params, actorID)
 	case proto.MethodAgentRevoke:
 		return w.execAgentRevoke(tx, params, actorID)
+	case proto.MethodUserAdd:
+		return w.execUserCreate(tx, params, actorID)
+	case proto.MethodUserRevoke:
+		return w.execUserRevoke(tx, params, actorID)
 	default:
 		return nil, proto.NewError(-32601, "Method not found", nil)
 	}
@@ -1483,13 +1487,22 @@ func (w *Writer) execCommentDelete(tx *sql.Tx, params json.RawMessage, actorID s
 	return reply(map[string]bool{"success": true})
 }
 
-type agentCreatePayload struct {
-	Actor     *proto.Actor `json:"actor"`
-	TokenHash string       `json:"token_hash"`
+func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
+	return w.execActorCreate(tx, params, actorID, "agent_token_issued")
 }
 
-func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
-	var p agentCreatePayload
+func (w *Writer) execUserCreate(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
+	return w.execActorCreate(tx, params, actorID, "human_token_issued")
+}
+
+type actorCreatePayload struct {
+	Actor     *proto.Actor `json:"actor"`
+	TokenHash string       `json:"token_hash"`
+	EventType string       `json:"event_type,omitempty"`
+}
+
+func (w *Writer) execActorCreate(tx *sql.Tx, params json.RawMessage, actorID, defaultEvent string) (json.RawMessage, *proto.RPCError) {
+	var p actorCreatePayload
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, proto.ErrValidation("params", "invalid JSON")
 	}
@@ -1499,13 +1512,17 @@ func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage, actorID str
 	if err := w.store.CreateActor(tx, p.Actor, p.TokenHash); err != nil {
 		return nil, toRPC(err)
 	}
+	event := p.EventType
+	if event == "" {
+		event = defaultEvent
+	}
 	now := NowMS()
 	act := &proto.Activity{
 		ID:        NewUUIDv7(),
 		IssueID:   nil,
 		ActorID:   actorID,
 		Scope:     "system",
-		EventType: "agent_token_issued",
+		EventType: event,
 		CreatedAt: now,
 	}
 	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
@@ -1515,7 +1532,17 @@ func (w *Writer) execAgentCreate(tx *sql.Tx, params json.RawMessage, actorID str
 }
 
 func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
-	var p proto.AgentRevokeParams
+	return w.execActorRevoke(tx, params, actorID, "agent_revoked")
+}
+
+func (w *Writer) execUserRevoke(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
+	return w.execActorRevoke(tx, params, actorID, "human_revoked")
+}
+
+func (w *Writer) execActorRevoke(tx *sql.Tx, params json.RawMessage, actorID, eventType string) (json.RawMessage, *proto.RPCError) {
+	var p struct {
+		ID string `json:"id"`
+	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, proto.ErrValidation("params", "invalid JSON")
 	}
@@ -1528,7 +1555,7 @@ func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage, actorID str
 		IssueID:   nil,
 		ActorID:   actorID,
 		Scope:     "system",
-		EventType: "agent_revoked",
+		EventType: eventType,
 		CreatedAt: now,
 	}
 	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {

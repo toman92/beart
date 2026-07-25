@@ -122,6 +122,7 @@ func TestSec10_AuthFailClosedAndDenySet(t *testing.T) {
 	for _, method := range []string{
 		proto.MethodDaemonBackup,
 		proto.MethodAgentAdd,
+		proto.MethodUserAdd,
 		proto.MethodAuditVerify,
 		proto.MethodIssueRestore,
 	} {

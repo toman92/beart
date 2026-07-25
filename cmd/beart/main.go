@@ -53,6 +53,8 @@ func main() {
 		handleRestore(args[1:], jsonOut)
 	case "agent":
 		handleAgent(args[1:], jsonOut)
+	case "user":
+		handleUser(args[1:], jsonOut)
 	case "audit":
 		handleAudit(args[1:], jsonOut)
 	case "migrate":
@@ -124,6 +126,9 @@ Agent management:
   agent list                         List actors (redacted tokens)
   agent revoke <id>                  Disable an agent
   agent upgrade-caps [--all|<id>]  Reset agent(s) to current default capabilities
+  user add <name> [--caps json]      Mint human user token (server multi-human)
+  user list                          List human users
+  user revoke <id>                   Disable a human user
 
 Audit:
   audit verify                       Verify HMAC chain (exit 0/1/2)
@@ -623,6 +628,145 @@ func handleAgentRevoke(args []string, jsonOut bool) {
 		return
 	}
 	fmt.Printf("Agent %s revoked.\n", id)
+}
+
+func handleUser(args []string, jsonOut bool) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: beart user add|list|revoke")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "add":
+		handleUserAdd(args[1:], jsonOut)
+	case "list":
+		handleUserList(args[1:], jsonOut)
+	case "revoke":
+		handleUserRevoke(args[1:], jsonOut)
+	case "--help", "-h", "help":
+		fmt.Println(`Usage: beart user <command>
+
+  add <name> [--caps json]   Mint human user token (server multi-human)
+  list                       List human users
+  revoke <id>                Disable a human user
+
+Requires BEART_REMOTE against beart-server with a bootstrap-user (or admin) token.
+OIDC/IdP is follow-on (BRT-108). See docs/cloud/10-multi-human.md`)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown user subcommand: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func handleUserAdd(args []string, jsonOut bool) {
+	fs := flag.NewFlagSet("user add", flag.ContinueOnError)
+	capsJSON := fs.String("caps", "", "capabilities JSON")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	name := fs.Arg(0)
+	if name == "" {
+		fmt.Fprintln(os.Stderr, "usage: beart user add <name> [--caps <json>]")
+		fmt.Fprintln(os.Stderr, "Server multi-human: BEART_REMOTE=tls://… BEART_AGENT_TOKEN=<bootstrap-user> beart user add alice")
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	caps := proto.DefaultHumanCapabilities()
+	if *capsJSON != "" {
+		if err := json.Unmarshal([]byte(*capsJSON), &caps); err != nil {
+			fmt.Fprintf(os.Stderr, "error parsing capabilities: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	var result proto.UserAddResult
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodUserAdd, proto.UserAddParams{
+		Name:         name,
+		Capabilities: &caps,
+	}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	fmt.Printf("User %q created (ID: %s)\n", result.Name, result.ID)
+	fmt.Printf("Token: %s\n", result.Token)
+	fmt.Println("WARNING: This token will NOT be shown again. Store it securely.")
+	fmt.Println("Use with BEART_REMOTE for CLI/TUI against beart-server — not for cloud MCP (mint an agent instead).")
+	fmt.Println()
+	if remote := strings.TrimSpace(os.Getenv("BEART_REMOTE")); remote != "" {
+		fmt.Printf("Example:\n  export BEART_REMOTE=%s\n  export BEART_AGENT_TOKEN=%s\n  beart doctor\n", remote, result.Token)
+	}
+}
+
+func handleUserList(args []string, jsonOut bool) {
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.PageResponse[proto.UserResult]
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodUserList, proto.UserListParams{}, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printTable(
+		[]string{"ID", "Name", "Kind", "Enabled"},
+		collect(result.Items, func(u proto.UserResult) []string {
+			return []string{u.ID, u.Name, string(u.Kind), fmt.Sprintf("%v", u.Enabled)}
+		}),
+	)
+}
+
+func handleUserRevoke(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: beart user revoke <id>")
+		os.Exit(2)
+	}
+	id := args[0]
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodUserRevoke, proto.UserRevokeParams{ID: id}, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(map[string]string{"status": "revoked", "id": id})
+		return
+	}
+	fmt.Printf("User %s revoked.\n", id)
 }
 
 func handleAgentUpgradeCaps(args []string, jsonOut bool) {

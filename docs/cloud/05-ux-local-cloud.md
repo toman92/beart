@@ -38,10 +38,11 @@ CLI/TUI status: `connection: personal|connected`, latency, actor name, server id
 ## 3. Cloud agent onboarding (target UX)
 
 1. Deploy `beart-server` (Docker/systemd guide) with TLS.
-2. Create agent: `beart agent add cursor-cloud` **against the server**.
-3. Put token + `BEART_REMOTE` in Cursor cloud MCP secrets.
-4. `beart doctor` (against server) shows healthy; cloud agent `list_projects` works.
-5. Revoke: `beart agent revoke <id>` on server immediately cuts access.
+2. Create human(s) if needed: `beart user add alice` against the server ([10-multi-human.md](10-multi-human.md)).
+3. Create agent: `beart agent add cursor-cloud` **against the server**.
+4. Put agent token + `BEART_REMOTE` in Cursor cloud MCP secrets.
+5. `beart doctor` (against server) shows healthy; cloud agent `list_projects` works.
+6. Revoke: `beart agent revoke <id>` on server immediately cuts access.
 
 **Not the story:** “keep your laptop awake and Tailscale into it” as the product path.
 

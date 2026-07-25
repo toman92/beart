@@ -22,6 +22,7 @@ This folder is the working set for making Beart **secure and production-grade** 
 | [07-phased-implementation-plan.md](07-phased-implementation-plan.md) | **Build order** toward the final system (not throwaway MVP) |
 | [08-migration.md](08-migration.md) | Personal → `beart-server` promote (audit chain + two-writer rules) |
 | [09-cloud-agents.md](09-cloud-agents.md) | Mint/revoke cloud agents; MCP config with `BEART_REMOTE` |
+| [10-multi-human.md](10-multi-human.md) | Server human actors (`beart user add`) — BRT-105 |
 | [AGENT_MEMORY.md](AGENT_MEMORY.md) | Decisions, invariants, file pointers for coder agents |
 
 ## Related plans / specs

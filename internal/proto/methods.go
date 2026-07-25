@@ -63,6 +63,10 @@ const (
 	MethodAgentList   = "agent.list"
 	MethodAgentRevoke = "agent.revoke"
 	MethodAgentUpdate = "agent.update"
+
+	MethodUserAdd    = "user.add"
+	MethodUserList   = "user.list"
+	MethodUserRevoke = "user.revoke"
 )
 
 const (

@@ -108,6 +108,12 @@ func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req p
 		return h.handleAgentRevoke(ctx, rc, req)
 	case proto.MethodAgentUpdate:
 		return h.handleAgentUpdate(ctx, rc, req)
+	case proto.MethodUserAdd:
+		return h.handleUserAdd(ctx, rc, req)
+	case proto.MethodUserList:
+		return h.handleUserList(ctx, rc, req)
+	case proto.MethodUserRevoke:
+		return h.handleUserRevoke(ctx, rc, req)
 	default:
 		return nil, proto.NewError(-32601, "Method not found: "+req.Method, nil)
 	}
@@ -534,4 +540,88 @@ func (h *CoreHandler) handleAgentUpdate(ctx context.Context, rc proto.RequestCon
 		Kind:    actor.Kind,
 		Enabled: actor.Enabled,
 	})
+}
+
+func (h *CoreHandler) handleUserAdd(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.UserAddParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if params.Name == "" {
+		return nil, proto.ErrValidation("name", "required")
+	}
+	tokenKey := make([]byte, 32)
+	if _, err := rand.Read(tokenKey); err != nil {
+		return nil, proto.ErrInternal("failed to generate token")
+	}
+	token := "bt_" + base64.RawURLEncoding.EncodeToString(tokenKey)
+	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+
+	id := NewUUIDv7()
+	caps := proto.DefaultHumanCapabilities()
+	if params.Capabilities != nil {
+		caps = *params.Capabilities
+	}
+	payload, _ := json.Marshal(map[string]interface{}{
+		"actor": map[string]interface{}{
+			"id":           id,
+			"name":         params.Name,
+			"kind":         string(proto.ActorKindUser),
+			"capabilities": caps,
+			"enabled":      true,
+		},
+		"token_hash":   tokenHash,
+		"event_type":   "human_token_issued",
+	})
+	wr := proto.NewWriteRequest(proto.MethodUserAdd, payload, rc.Actor.ID)
+	h.writer.Submit(wr)
+	result := <-wr.Result
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	return reply(proto.UserAddResult{
+		UserResult: proto.UserResult{
+			ID:      id,
+			Name:    params.Name,
+			Kind:    proto.ActorKindUser,
+			Enabled: true,
+		},
+		Token: token,
+	})
+}
+
+func (h *CoreHandler) handleUserList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	actors, err := h.store.ListActors(readDB(h.db), 200)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	var results []proto.UserResult
+	for _, a := range actors {
+		if a.Kind != proto.ActorKindUser {
+			continue
+		}
+		results = append(results, proto.UserResult{
+			ID:      a.ID,
+			Name:    a.Name,
+			Kind:    a.Kind,
+			Enabled: a.Enabled,
+		})
+	}
+	return reply(proto.PageResponse[proto.UserResult]{
+		Items: results,
+	})
+}
+
+func (h *CoreHandler) handleUserRevoke(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.UserRevokeParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	wr := proto.NewWriteRequest(proto.MethodUserRevoke, req.Params, rc.Actor.ID)
+	h.writer.Submit(wr)
+	result := <-wr.Result
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	return reply(map[string]bool{"success": true})
 }

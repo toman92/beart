@@ -21,9 +21,15 @@ func DefaultAgentCapabilities() CapabilitySet {
 		Deny: []string{
 			"project.restore",
 			"issue.restore", "issue.reparent",
-			"agent.*", "daemon.*", "audit.verify",
+			"agent.*", "user.*", "daemon.*", "audit.verify",
 		},
 	}
+}
+
+// DefaultHumanCapabilities is for server-minted human CLI/TUI actors (BRT-105).
+// Full admin until finer RBAC/OIDC (follow-on). Personal beartd is unchanged.
+func DefaultHumanCapabilities() CapabilitySet {
+	return AllCapabilities()
 }
 
 func (c CapabilitySet) IsAllowed(method string) bool {
