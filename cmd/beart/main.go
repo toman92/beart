@@ -110,7 +110,7 @@ Management:
   daemon                        Run daemon in foreground (delegates to beartd)
   status                        Daemon health/status
   doctor [--token <bt_...>]     Verify install + daemon + MCP readiness
-  mcp config [--token <bt_...>] [--format cursor|kilo]  Print MCP host config JSON
+  mcp config [--token <bt_...>] [--remote tls://…] [--format cursor|kilo]  Print MCP host config JSON
   mcp tools [--token <bt_...>]                         List MCP tools for an agent token
   backup                        Manual online backup trigger
   restore <snapshot>            Restore from snapshot (warn, copy, restart)
@@ -560,6 +560,9 @@ func handleAgentAdd(args []string, jsonOut bool) {
 	fmt.Printf("Agent %q created (ID: %s)\n", result.Name, result.ID)
 	fmt.Printf("Token: %s\n", result.Token)
 	fmt.Println("WARNING: This token will NOT be shown again. Store it securely.")
+	if remote := strings.TrimSpace(os.Getenv("BEART_REMOTE")); remote != "" {
+		fmt.Println("Connected mode: use this dedicated agent token with BEART_REMOTE in MCP — never the user/bootstrap-user token.")
+	}
 	fmt.Println()
 	printMCPConfigHint(result.Token)
 }

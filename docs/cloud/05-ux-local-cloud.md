@@ -60,11 +60,13 @@ into an empty server tenant (audit chain preserved). See [08-migration.md](08-mi
 
 | Failure | Personal UX | Connected UX |
 |---------|-------------|--------------|
-| Server down | Unchanged local personal dataset | MCP/CLI “Not connected”; clean errors; no silent Linear redirect |
+| Server down | Unchanged local personal dataset | MCP/CLI clean dial/RPC errors within client timeouts; no hang; no silent Linear redirect (**BRT-100**) |
 | Personal daemon down | Existing doctor/errors | N/A for connected-only clients |
-| Token revoked | N/A | Hello / capability denied |
-| Protocol skew | Unsupported version error | Same |
+| Token revoked | N/A | Hello / capability denied; live sessions dropped on revoke |
+| Protocol skew | Unsupported version error | Same (**BRT-99**) |
 | Rate limited | `E_RATE_LIMITED` | Same |
+
+Personal machines with `BEART_REMOTE` **unset** keep using UDS even if a remote server exists elsewhere.
 
 ## 6. Compatibility guarantees
 

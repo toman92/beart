@@ -291,9 +291,14 @@ func ensureTenantDB(dbPath string, forceBootstrap bool) (hmacKey []byte, tokens 
 	if err := os.WriteFile(tokenPath, []byte(agentToken+"\n"), 0600); err != nil {
 		return nil, BootstrapTokens{}, fmt.Errorf("write bootstrap agent token: %w", err)
 	}
+	userTokenPath := filepath.Join(filepath.Dir(dbPath), "bootstrap-user.token")
+	if err := os.WriteFile(userTokenPath, []byte(userToken+"\n"), 0600); err != nil {
+		return nil, BootstrapTokens{}, fmt.Errorf("write bootstrap user token: %w", err)
+	}
 	slog.Info("tenant_bootstrapped",
 		"db", dbPath,
 		"agent_token_file", tokenPath,
+		"user_token_file", userTokenPath,
 	)
 
 	return hmacKey, BootstrapTokens{AgentToken: agentToken, UserToken: userToken}, nil

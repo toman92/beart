@@ -82,6 +82,7 @@ func Promote(opts PromoteOptions) error {
 	_ = os.Remove(destDB + "-shm")
 	_ = os.Remove(hmacKeyPath(destDB))
 	_ = os.Remove(filepath.Join(tenantDir, "bootstrap-agent.token"))
+	_ = os.Remove(filepath.Join(tenantDir, "bootstrap-user.token"))
 
 	if err := copyFile(opts.SourceDB, destDB); err != nil {
 		return fmt.Errorf("copy DB: %w", err)

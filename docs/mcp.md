@@ -114,21 +114,27 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 
 ### Connection resilience
 
-`beart-mcp` must stay connected to the daemon over UDS while the MCP host may idle for
-minutes between tool calls. There are **two connection layers**:
+`beart-mcp` must stay connected to the writer (personal `beartd` over UDS, or `beart-server`
+over TLS when `BEART_REMOTE` is set) while the MCP host may idle for minutes between tool
+calls. There are **two connection layers**:
 
 | Layer | What breaks | What recovers |
 |-------|-------------|---------------|
 | **Host ↔ beart-mcp** (stdio) | Cursor shows "Connection closed" / "Not connected" | Cursor respawns `beart-mcp`; process must not exit on bad stdin |
-| **beart-mcp ↔ daemon** (UDS) | Tool calls fail with connection errors | Built-in keepalive + reconnect (below) |
+| **beart-mcp ↔ writer** (UDS or TLS) | Tool calls fail with connection errors | Built-in keepalive + reconnect (below) |
 
-Built-in defenses (daemon layer):
+When `BEART_REMOTE=tls://…` is set, dial uses TLS 1.3 to `beart-server` (see
+[cloud/09-cloud-agents.md](cloud/09-cloud-agents.md)). Server outage → clean client errors
+within dial/request timeouts; personal UDS datasets on other machines are unaffected if
+those clients leave `BEART_REMOTE` unset (**BRT-100**).
 
-1. **Keepalive** — `session.ping` every 90s (under the 5-minute daemon idle timeout).
+Built-in defenses (writer layer):
+
+1. **Keepalive** — `session.ping` every 90s (under the 5-minute idle timeout).
 2. **Reconnect** — transparent reconnect + single retry on connection errors (`broken pipe`,
    EOF, reset).
-3. **Initialize probe** — tries daemon connectivity on session start; initialize still succeeds if daemon is briefly down (retries on tool calls).
-4. **Lazy daemon connect** — process starts without requiring daemon; connect retries with backoff instead of exiting (BRT-72).
+3. **Initialize probe** — tries writer connectivity on session start; initialize still succeeds if writer is briefly down (retries on tool calls).
+4. **Lazy writer connect** — process starts without requiring writer; connect retries with backoff instead of exiting (BRT-72).
 5. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
 6. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
    does not exit (see BRT-71).

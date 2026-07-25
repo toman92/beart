@@ -31,6 +31,11 @@ func NewClientDial(cfg DialConfig, token string) (*Client, error) {
 	return newClientDial(cfg, token, defaultProtocolVersion)
 }
 
+// NewClientDialProtocol is NewClientDial with an explicit session.hello protocol_version.
+func NewClientDialProtocol(cfg DialConfig, token string, protocolVersion int) (*Client, error) {
+	return newClientDial(cfg, token, protocolVersion)
+}
+
 func newClient(socketPath string, token string, protocolVersion int) (*Client, error) {
 	return newClientDial(DefaultUnixDialConfig(socketPath), token, protocolVersion)
 }

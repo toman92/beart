@@ -37,17 +37,22 @@ Connected mode is **opt-in**. Personal mode idle-zero regarding network.
 3. `beart upgrade check` remains off-by-default (D-26).
 4. Failure when server unreachable: **connected clients error cleanly**; personal local datasets still work.
 
-## 4. Connected-mode performance targets (proposed)
+## 4. Connected-mode performance targets
 
 | Operation | Target | Notes |
 |-----------|--------|-------|
-| TLS round-trip overhead (same region / LAN) | p99 add < 30 ms vs local UDS | Framing unchanged |
+| TLS dial + `session.hello` (LAN / same-region) | p99 < 100 ms | Includes handshake |
+| TLS round-trip overhead vs personal UDS (LAN) | p99 add < 30 ms | Framing unchanged; ~≤2× get/list OK |
 | WAN cloud-agent mutation | Document p50/p99; no unbounded retries hanging MCP | Align with MCP resilience |
+| Mutation + audit on server host | Same core writer budgets | Network RTT additive for clients |
 | Reconnect | < 2 s to healthy | Align with `docs/mcp.md` |
 | Offsite backup push (BRT-36) | Async; never block writer path | After integrity gate |
 | Large project list | Same pagination (50/200) | No unbounded dumps |
-| Server idle RSS (single tenant) | Prefer < 64 MB | Soft target; measure and lock later |
+| Server idle RSS (single tenant) | Prefer < 50–64 MB | Soft; measure and lock later |
 | Server binary size | Prefer < 20 MB static | Soft target |
+
+**BRT-99:** attribution + protocol checks live in `internal/server` TLS tests. Capture absolute
+TLS-vs-UDS p99 with `go test -bench` on deploy hardware; never regress personal UDS budgets.
 
 Large projects (100k issues): existing indexes + pagination; **do not** full-DB sync over MCP.
 
