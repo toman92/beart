@@ -73,9 +73,8 @@ jobs:
     - cargo build --release (tui)
     - reproducible-build verification (build twice, compare sha256)
   budgets:
-    - go test -run Benchmark -bench (perf budget gate — fails if exceeded)
-    - daemon idle RSS + cold-start harness
-    - TUI cold-start harness
+    - go test -bench core microbenchmarks (get/search/create/update/dbopen) — fails if exceeded
+    - (targets, not PR-gated yet: idle RSS, binary size, TUI cold start)
   release: (on tag)
     - build signed static binaries + checksums + cosign + SLSA provenance
     - upload artifacts
@@ -84,25 +83,32 @@ jobs:
 - Lint + test + build + budgets run on every PR; release only on tags.
 - Pin the Go + Rust toolchain versions in CI for reproducible builds (D-22, D-26).
 
-## 3. Performance & footprint budgets (measurable, CI-enforced)
+## 3. Performance & footprint budgets
 
-A benchmark suite (`testing.B` + Rust `criterion`) + a footprint gate that **FAILS the
-build** if any budget is exceeded. Baseline dataset: a fixture DB with ~10k issues, ~50k
+**Scope:** these numbers apply to **personal `beartd`** talking over a **local Unix
+socket** (and to in-process core microbenchmarks). They are **not** SLAs for
+`beart-server` over TLS, Tailscale/WAN RTT, Raspberry Pi SD-card storage, or NFS.
+Connected-mode operators should read [self-host.md](self-host.md) § Performance &
+limits and [self-host-raspberry-pi.md](self-host-raspberry-pi.md).
+
+Baseline dataset for load/nightly work: a fixture DB with ~10k issues, ~50k
 activities, ~5 projects, ~20 labels (regenerated deterministically).
 
-| Metric | Budget | How measured |
+| Metric | Budget | Enforced how |
 |--------|--------|--------------|
-| Daemon idle RSS | < 30 MB | `ps`/`getrusage` after 60s idle |
-| Daemon cold start (incl. migration) | < 200 ms | harness: `beartd` start → `daemon.status` returns |
-| p99 indexed issue lookup | < 20 ms | `get_issue` by id (index hit) |
-| p99 FTS5 search | < 100 ms | `search.issues` over 10k-issue fixture |
-| p99 mutation (incl. audit-chain append) | < 50 ms | `issue.update_state` end-to-end |
-| Binary size (daemon) | < 15 MB | `ls -l` of static build |
-| TUI cold start | < 150 ms | harness: `beart` → first frame rendered |
-| Concurrency | >= 32 conns w/o p99 degradation | load harness |
+| Core DB open | < 200 ms | PR CI `budgets` job (`BenchmarkDBOpen`) |
+| Indexed issue get | < 20 ms | PR CI (`BenchmarkIssueGet`) |
+| FTS5 search | < 100 ms | PR CI (`BenchmarkFTSSearch`) |
+| Mutation create / update_state (+ audit) | < 50 ms | PR CI (`BenchmarkIssueCreate` / `BenchmarkIssueUpdateState`) |
+| Daemon idle RSS | < 30 MB | Target — **not** gated in PR CI today |
+| Daemon cold start (incl. migration) | < 200 ms | Target — **not** gated in PR CI today |
+| Binary size (daemon) | < 15 MB | Target — **not** gated in PR CI today |
+| TUI cold start | < 150 ms | Target — **not** gated in PR CI today |
+| Concurrency | >= 32 conns w/o p99 degradation | Nightly load test (not per-commit) |
 
-The concurrency + p99 budgets are validated by the **nightly load test** (below), not
-per-commit (too slow for PRs).
+PR CI fails the build when the **gated core microbenchmarks** exceed the ns budgets
+above. RSS / binary size / TUI cold-start / full end-to-end p99 remain documented
+targets until harnesses land in CI.
 
 ## 4. Nightly load test
 
@@ -115,7 +121,7 @@ per-commit (too slow for PRs).
   checkpoints.
 - Reports: throughput, p50/p99/p999 latencies, RSS over time, WAL size, any errors.
 - This validates the writer-goroutine + read-pool design under sustained multi-agent
-  load (D-05) and the SQLite single-writer ceiling (open risk — `roadmap.md`).
+  load (D-05) and the SQLite single-writer ceiling (known scaling limit).
 
 ## 5. Test data & fixtures
 

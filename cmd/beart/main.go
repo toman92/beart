@@ -659,7 +659,7 @@ func handleUser(args []string, jsonOut bool) {
   revoke <id>                Disable a human user
 
 Requires BEART_REMOTE against beart-server with a bootstrap-user (or admin) token.
-OIDC/IdP is follow-on (BRT-108). See docs/cloud/10-multi-human.md`)
+OIDC/IdP is follow-on (BRT-108). See docs/self-host.md`)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown user subcommand: %s\n", args[0])
 		os.Exit(2)

@@ -75,7 +75,7 @@ func (c *connection) getTokenHash() string {
 }
 
 // refreshActor re-validates the session token so revoke takes effect on the
-// next request (docs/cloud/03 §10 — no lingering revoked sessions).
+// next request (security model: no lingering revoked sessions).
 func (c *connection) refreshActor() error {
 	hash := c.getTokenHash()
 	if hash == "" || c.server.tokenValidator == nil {

@@ -1,6 +1,8 @@
 # Beart Usage Guide
 
-This guide covers everything you need to use Beart: the CLI, the TUI, AI agent integration, and common workflows.
+Day-to-day CLI, terminal UI, AI agents, and common workflows.
+
+**Not sure which setup you need?** [install.md](install.md) (one PC) · [self-host.md](self-host.md) / [self-host-raspberry-pi.md](self-host-raspberry-pi.md) (shared server) · [connect-remote.md](connect-remote.md) (new laptop) · [migrate.md](migrate.md) (move personal data).
 
 ## Table of contents
 
@@ -37,90 +39,20 @@ This guide covers everything you need to use Beart: the CLI, the TUI, AI agent i
 - [Configuration](#configuration)
 - [Diagnostics & logging](#diagnostics--logging)
 - [Troubleshooting](#troubleshooting)
-- [Connected mode (cloud)](#connected-mode-cloud)
+- [Shared server mode](#connected-mode-shared-server)
 
 ---
 
 ## Installation
 
-### Quick install
-
-```bash
-curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
-```
-
-This downloads the binaries, installs the systemd unit, and runs `beart init --systemd`.
-
-### Build from source
-
-```bash
-git clone https://github.com/toman92/beart.git
-cd beart
-
-# Build, install to ~/.local/bin, restart daemon (safe while beart-mcp runs)
-./deploy/upgrade.sh --tui --restart-mcp
-
-# First-time only
-beart init --systemd
-systemctl --user enable --now beart-daemon
-```
-
-Do **not** `cp` over `~/.local/bin/beart-mcp` while MCP hosts are running — Linux returns
-`Text file busy`. The upgrade script uses unlink-and-replace instead.
-
-### Upgrade
-
-From a git checkout after pulling new changes:
-
-```bash
-./deploy/upgrade.sh --tui --restart-mcp
-```
-
-Or, once `beart upgrade` is installed:
-
-```bash
-go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
-cargo build --release && cp target/release/beart-tui bin/
-beart upgrade --bin-dir ./bin --tui --restart-mcp
-```
-
-Release installs: re-run `deploy/install.sh` or use the same upgrade script with `--skip-build`
-after placing binaries in `bin/`.
-
-### Verify
-
-```bash
-beart status
-# version: 0.1.0
-# uptime_seconds: 12
-# conn_count: 0
-# db_size_bytes: 32768
-# chain_status: ok
-# schema_version: 3
-```
-
-The daemon runs as a **systemd user service** (`beart-daemon.service`). It listens on a
-Unix socket at `/run/user/$UID/local-tracker/core.sock` (created by `beartd` on startup).
-
-### Quick health check
-
-After install or upgrade, run:
+Install and upgrade steps live in **[install.md](install.md)** (one machine) and operator notes in **[deploy/README.md](../deploy/README.md)**. After install:
 
 ```bash
 beart doctor
-beart doctor --token bt_xxxxxxxxxx   # also verify an agent token
+beart status
 ```
 
-`beart doctor` checks config, database, socket, daemon reachability, `beart-mcp` binary, and (optionally) agent authentication. Fix any `[FAIL]` items before connecting an MCP host.
-
-### Where files live
-
-| Path | Purpose |
-|------|---------|
-| `~/.config/local-tracker/config.toml` | Configuration (0600) |
-| `~/.local/share/local-tracker/data.db` | SQLite database (0600) |
-| `~/.local/share/local-tracker/backups/` | Automatic backups (0600) |
-| `/run/user/$UID/local-tracker/core.sock` | UDS socket (0600, volatile) |
+Defaults (historical dirname `local-tracker`; product name is Beart): config `~/.config/local-tracker/config.toml`, data under `~/.local/share/local-tracker/`, socket `$XDG_RUNTIME_DIR/local-tracker/core.sock`. See [install.md](install.md#config-and-data-defaults).
 
 ---
 
@@ -314,7 +246,7 @@ Results include a snippet showing where the query matched, with the matched term
 
 ### Activity & audit
 
-Every mutation — by you or an AI agent — is recorded in the global HMAC audit chain.
+Every change — by you or an AI agent — is recorded in a checkable audit history.
 
 ```bash
 # View activity for an issue (paginated, default 50 per page)
@@ -335,7 +267,7 @@ beart audit verify
 
 List methods use **cursor-based pagination** (`next_cursor` in JSON output). The global feed includes system events (e.g. `chain_genesis`) at the end of history; `prev_hash` is NULL only for genesis — the daemon handles this when scanning rows.
 
-The audit chain is tamper-evident: if someone edits an activity row in the database, `beart audit verify` will detect the broken HMAC link and report which activity was tampered. If tampering is detected at daemon startup, the daemon switches to read-only mode (writes rejected with `E_AUDIT_TAMPER`) so you can investigate + restore from backup.
+The audit history is tamper-evident: if someone edits an activity row in the database, `beart audit verify` will detect the break and report which activity was tampered. If tampering is detected at daemon startup, the daemon switches to read-only mode (writes rejected with `E_AUDIT_TAMPER`) so you can investigate and restore from backup.
 
 ---
 
@@ -469,7 +401,7 @@ The TUI subscribes to notifications on connect. When an AI agent (or another cli
 
 ## AI agents via MCP
 
-Beart is designed for heavy AI agent use. Agents connect via the MCP (Model Context Protocol) server, which dials the daemon over the same UDS as the CLI and TUI — but with the agent's own token and capability set.
+Beart is designed for heavy AI agent use. Agents connect via the MCP (Model Context Protocol) server, which talks to the same local daemon (or shared server) as the CLI and terminal UI — but with the agent's own token and permissions.
 
 ### Creating agent tokens
 
@@ -627,7 +559,7 @@ Plus MCP resources for read-only context: `beart://issue/{key}`, `beart://projec
 
 **CLI-only (not exposed via MCP)**: `beart init`, `beart doctor`, `beart mcp config`, `beart agent add/list/revoke`, `beart audit verify`, `beart backup/restore`, and daemon management. These are admin/operator commands — agents use MCP tools instead.
 
-**Error handling**: business errors (blocked, validation, cycle detected, not found) return as MCP tool results with `isError=true` and structured JSON embedded in the text block — so agents can branch on error codes like `E_BLOCKER_PENDING`. Transport and internal failures return MCP JSON-RPC errors.
+**Error handling**: validation and business errors (blocked, cycle detected, not found, …) come back as MCP tool results with `isError=true` so agents can react. Transport failures surface as MCP protocol errors.
 
 **Multi-agent safety**: agents can use `expected_version` for optimistic concurrency (prevents lost updates when two agents edit the same issue) and `idempotency_key` for retry-safe operations (a retried create returns the original result, no duplicates).
 
@@ -725,7 +657,7 @@ enabled = true
 backend = "restic"
 repository = "s3:my-bucket/beart-backups"
 password_file = "~/.config/local-tracker/restic.pw"
-include_config = true   # D-CN-09: include HMAC/token material (encrypted by restic)
+include_config = true   # include config/key material (encrypted by restic)
 ```
 
 ### Restore
@@ -748,19 +680,19 @@ Backups are stored in `~/.local/share/local-tracker/backups/` with 0600 permissi
 ## Do not sync the data directory
 
 **Never** put `~/.local/share/local-tracker/` (or any live `data.db`) under Syncthing,
-Dropbox, iCloud, Nextcloud, shared NFS/SMB with multiple writers, or similar live file sync.
+Dropbox, iCloud, Nextcloud, NFS/SMB, or similar live file sync / network filesystems.
 
-SQLite and the audit HMAC chain assume **one writer process**. Concurrent sync of the
-data directory corrupts the database and can break the audit chain. This is a
-**permanent non-goal** — see [roadmap](roadmap.md) and [cloud planning](cloud/README.md).
+SQLite and the audit history assume **one writer process on local disk**. Live sync
+or a network filesystem under the data directory risks corruption and can break the
+audit chain — even if you intend “only one writer.” This is a **permanent non-goal**.
 
 Safe alternatives:
 
 | Goal | Do this instead |
 |------|-----------------|
-| Offsite durability | `beart backup` + opt-in `[offsite]` restic/rclone (BRT-36; includes config per D-CN-09) |
-| Second laptop / cloud agents | Connected mode: thin clients → **`beart-server`** ([Option G](cloud/README.md)) |
-| Read-only reporting later | One-way replica epic (BRT-74) — not live multi-writer sync |
+| Offsite durability | `beart backup` + opt-in `[offsite]` restic/rclone ([ops.md](ops.md)) |
+| Second laptop / cloud agents | Shared server: thin clients → **`beart-server`** ([self-host.md](self-host.md), [connect-remote.md](connect-remote.md)) |
+| Read-only reporting later | Future one-way replica work — not live multi-writer sync |
 
 `beart doctor` warns best-effort if it finds sync markers (e.g. `.stfolder`) under the data dir.
 
@@ -833,10 +765,10 @@ beart doctor --token bt_xxxxxxxxxx
 beart doctor --json
 ```
 
-Checks: config file, database, UDS socket (skipped when `BEART_REMOTE` is set), daemon /
+Checks: config file, database, local socket (skipped when `BEART_REMOTE` is set), daemon /
 `beart-server` status, `beart-mcp` binary (warns if it's a shell script), optional agent
 token auth, systemd unit state (personal mode), secret file permissions, unsafe data-dir
-sync markers, and — in connected mode — remote TLS handshake/cert health plus a listen-safety hint.
+sync markers, and — in shared-server mode — remote TLS handshake/cert health plus a listen-safety hint.
 
 Connected-mode example:
 
@@ -848,22 +780,22 @@ BEART_REMOTE=tls://beart.example:8443 beart doctor
 
 Operators verify the server bind address on the host (`ss -tlnp`, unit/Compose listen config).
 `beart-server` refuses plaintext listen (no cert/key). Prefer a specific host or reverse-proxy
-TLS termination — see [cloud/03-security-model.md](cloud/03-security-model.md).
+TLS termination — see [self-host.md](self-host.md).
 
 ### `beart mcp config`
 
 Print a ready-to-paste MCP host snippet:
 
 ```bash
-beart mcp config --token bt_xxxxxxxxxx              # Cursor / Claude (mcpServers)
-beart mcp config --token bt_xxxxxxxxxx --format kilo  # Kilo Code (kilo.jsonc)
-# Connected mode (cloud agents / second laptop):
-beart mcp config --token bt_AGENT… --remote tls://beart.example:8443
+beart mcp config --token YOUR_TOKEN              # Cursor / Claude (mcpServers)
+beart mcp config --token YOUR_TOKEN --format kilo  # Kilo Code (kilo.jsonc)
+# Shared server (agents / second laptop):
+beart mcp config --token YOUR_TOKEN --remote tls://beart.example.com:8443
 ```
 
-Personal mode sets `BEART_SOCKET_PATH`. Connected mode sets `BEART_REMOTE` and omits the
+Personal mode sets `BEART_SOCKET_PATH`. Shared-server mode sets `BEART_REMOTE` and omits the
 socket. Use a dedicated agent token only — never bootstrap-user / personal user tokens in
-cloud MCP. Full guide: [cloud/09-cloud-agents.md](cloud/09-cloud-agents.md).
+cloud MCP. Full guide: [connect-remote.md](connect-remote.md).
 
 ### Daemon logs (journald)
 
@@ -912,7 +844,7 @@ When `BEART_MCP_LOG` is set, `beart-mcp` writes to stderr **and** the log file:
 tail -f /tmp/beart-mcp.log
 ```
 
-MCP stdout is reserved for the JSON-RPC protocol — never redirect stdout. Log to stderr or `BEART_MCP_LOG` only.
+MCP stdout is reserved for the MCP protocol — never redirect stdout. Log to stderr or `BEART_MCP_LOG` only.
 
 ### TUI logs
 
@@ -935,9 +867,9 @@ export BEART_MCP_LOG=~/.local/share/local-tracker/logs/beart-mcp.log
 beart-tui
 ```
 
-### Dogfood diagnostics checklist
+### Verbose diagnostics checklist
 
-Before a fresh install or heavy dogfooding session, enable verbose logging:
+Before a fresh install or a heavy debugging session, enable verbose logging:
 
 ```toml
 # ~/.config/local-tracker/config.toml
@@ -963,7 +895,7 @@ Restart the daemon after changing log level: `systemctl --user restart beart-dae
 ### Audit trail vs operational logs
 
 - **Operational logs** (journald, MCP file): daemon health, auth, RPC timing, MCP tool calls. Ephemeral, for debugging.
-- **Audit trail** (`beart activity list`, HMAC chain): every mutation by user or agent. Permanent, tamper-evident. Use audit for "who changed what"; use operational logs for "why did the connection fail."
+- **Audit trail** (`beart activity list`): every change by user or agent. Permanent and checkable. Use audit for "who changed what"; use operational logs for "why did the connection fail."
 
 ---
 
@@ -1027,7 +959,7 @@ tail -f /tmp/beart-mcp.log
 
 ### MCP shows "Connection closed" or "Not connected"
 
-Two layers: **Cursor ↔ beart-mcp** (stdio) and **beart-mcp ↔ daemon** (UDS).
+Two layers: **Cursor ↔ beart-mcp** (stdio) and **beart-mcp ↔ daemon** (local socket or shared server).
 
 ```bash
 # 1. Confirm daemon is healthy
@@ -1047,7 +979,7 @@ beart issue list
 | Log pattern | Action |
 |-------------|--------|
 | `stdin closed, shutting down` | Normal host respawn; wait for reconnect or toggle MCP |
-| `invalid JSON-RPC request` | Session continues; ignore unless repeated |
+| `invalid JSON-RPC request` | Session continues; ignore unless it keeps repeating |
 | `unknown method: ping` | Stale `beart-mcp` binary — rebuild + restart MCP |
 | `daemon connection lost, reconnecting...` | Auto-recovering; if persistent, restart `beart-daemon` |
 
@@ -1059,28 +991,15 @@ Fixed in current builds: issue-scoped writes now resolve keys like `BRT-47` to U
 
 ---
 
-## Connected mode (cloud)
+## Connected mode (shared server)
 
-Personal `beartd` stays local and offline-complete. For multi-device and Cursor cloud
-agents, use production **`beart-server`** over TLS (Option G) — not Syncthing of
-`data.db`. **Humans and agents share the same server projects.**
+Use one **`beart-server`** with encryption — not file-sync of `data.db`. Expect a bit more
+lag than a local-only install (network + encryption); see [self-host.md](self-host.md)
+§ Performance & limits.
 
-**Start here:** [self-host.md](self-host.md) (secure Docker/VPS step-by-step).
-Security model: [cloud/03-security-model.md](cloud/03-security-model.md). Planning: [cloud/README.md](cloud/README.md).
-
-```bash
-export BEART_REMOTE=tls://beart.example:443
-export BEART_AGENT_TOKEN=bt_…   # human token on laptops; agent token for cloud MCP
-beart doctor   # TLS handshake + cert expiry; listen-safety reminder
-```
-
-**Listen address:** `beart-server` will not start without TLS cert and key (plaintext remote
-listen is forbidden). Prefer `127.0.0.1` + **TCP passthrough** (not HTTP) on a public VPS;
-confirm with `ss -tlnp` on the server host.
-
-**Promote personal data:** see [cloud/08-migration.md](cloud/08-migration.md) —
-
-```bash
-systemctl --user stop beart-daemon
-beart server promote --server-data-dir /var/lib/beart-server --tenant default
-```
+| Goal | Doc |
+|------|-----|
+| VPS / Docker | [self-host.md](self-host.md) |
+| Raspberry Pi | [self-host-raspberry-pi.md](self-host-raspberry-pi.md) |
+| New laptop / MCP | [connect-remote.md](connect-remote.md) |
+| Move personal DB | [migrate.md](migrate.md) |

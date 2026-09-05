@@ -29,8 +29,40 @@ backups/
 .idea/
 .vscode/
 
-# Self-host secrets (never commit)
+# Env / secrets (never commit)
+.env
+.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.token
+bootstrap-*.token
+
+# Self-host secrets / runtime data
 deploy/.env
 deploy/tls/*.pem
 deploy/tls/*.key
 deploy/data/
+
+# Built binaries (local / accidental scp drop)
+/bin/
+/beart
+/beartd
+/beart-mcp
+/beart-server
+/beart-tui
+
+# Local-only planning / agent memory (not for the public remote)
+docs/internal/
+.agents/
+
+# Maintainer-local one-offs (personal actor UUIDs / mass issue mutations)
+scripts/sync_tracker/
+scripts/close_review_issues.sh
+
+# Local agent worktrees / tooling
+.kilo/

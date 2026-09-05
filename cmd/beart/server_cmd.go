@@ -24,7 +24,7 @@ func handleServer(args []string, jsonOut bool) {
 
   promote   Copy personal data.db into an empty beart-server tenant (BRT-103)
 
-See docs/cloud/08-migration.md`)
+See docs/migrate.md`)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown server command: %s\n", args[0])
 		os.Exit(2)
@@ -103,7 +103,7 @@ func handleServerPromote(args []string, jsonOut bool) {
 	fmt.Printf("  marker: %s\n", filepath.Join(dataDir, server.PromoteMarkerName))
 	fmt.Println()
 	fmt.Println("Next: start beart-server against this data-dir; set BEART_REMOTE; do not restart personal beartd as a second writer.")
-	fmt.Println("Docs: docs/cloud/08-migration.md")
+	fmt.Println("Docs: docs/migrate.md")
 }
 
 func fatalErr(err error) {

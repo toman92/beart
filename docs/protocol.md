@@ -1,14 +1,13 @@
-# IPC Protocol (UDS / JSON-RPC 2.0)
+# IPC Protocol (local socket / JSON-RPC 2.0)
 
-> Decisions: D-01 (UDS), D-03 (auth handshake), D-11 (notifications), D-12 (pagination),
-> D-13 (errors/limits/DoS), D-26 (protocol versioning), D-28 (versioning/idempotency).
+Developer wire-format reference. Product guides start at [../README.md](../README.md).
 
 ## 1. Transport & framing
 
-- **Transport**: Unix Domain Socket, path
+- **Transport**: Unix domain socket (local socket file), path
   `$XDG_RUNTIME_DIR/local-tracker/core.sock` (fallback
   `/run/user/$UID/local-tracker/core.sock`), permission `0600`, owned by the user.
-- **Protocol**: JSON-RPC 2.0 over the UDS.
+- **Protocol**: JSON-RPC 2.0 over that socket.
 - **Framing**: length-prefixed. Every message is prefixed with a **4-byte big-endian
   unsigned integer** indicating the byte length of the oncoming JSON payload, then the
   UTF-8 JSON bytes. No delimiters; one frame = one JSON-RPC message.
@@ -49,7 +48,7 @@ client ◀──session.ready── server   (or error)
   "result": {
     "protocol_version": 1,
     "server": { "name": "beartd", "version": "0.1.0" },
-    "actor": { "id": "...", "name": "toman92", "kind": "user", "capabilities": ["*"] }
+    "actor": { "id": "...", "name": "alice", "kind": "user", "capabilities": ["*"] }
   },
   "id": 1
 }

@@ -1,11 +1,11 @@
 # Architecture
 
-> Decisions: D-01 (topology), D-05 (concurrency), D-21 (platform), D-30 (repo layout).
+Developer reference for how Beart processes fit together. Day-to-day install and use: [install.md](install.md), [usage.md](usage.md).
 
 ## 1. Process topology
 
-Beart is a **three-process** local application on Linux, coordinated over a Unix Domain
-Socket (UDS):
+Beart is a **three-process** local application on Linux, coordinated over a local Unix
+socket (often abbreviated UDS):
 
 ```
                 ┌─────────────────────────────┐
@@ -131,8 +131,7 @@ beart/
 
 ## 4. Platform scope
 
-> Long-term tiers, federation, and revised non-goals: **D-31**,
-> `docs/superpowers/specs/2026-06-22-long-term-product-vision.md`.
+> Long-term product vision notes (if present) live under local-only `docs/internal/`.
 
 **Linux-only v1**, with a thin platform interface so macOS/Windows are a realistic
 roadmap rather than a rewrite:
@@ -170,3 +169,18 @@ dual-OS CI in v1; porting later is localized to one module.
 ```
 
 All created with `umask 0077`; files `0600`, dirs `0700`, owned by the user (D-22).
+
+## 6. Connected mode (optional)
+
+Personal topology above is the **default**. Multi-device and cloud agents use
+optional self-hosted **`beart-server`**: same JSON-RPC clients dial
+`BEART_REMOTE=tls://…` instead of the UDS path. Sole remote writer, SQLite-per-tenant
+(same single-writer + WAL read-pool model as personal mode).
+
+Client latency includes **TLS + network RTT** on top of writer/DB time. Local UDS
+budgets in [testing.md](testing.md) do not transfer unchanged to remote clients.
+
+- Operator guide: [self-host.md](self-host.md) (includes performance limits)
+- New machine: [connect-remote.md](connect-remote.md)
+- Promote personal DB: [migrate.md](migrate.md)
+- Security overview: [security.md](security.md)

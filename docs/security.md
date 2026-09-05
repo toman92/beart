@@ -1,14 +1,13 @@
 # Security
 
-> Decisions: D-02 (identity/caps), D-03 (auth handshake), D-04 (audit threat model),
-> D-13 (errors/limits/DoS), D-22 (hardening), D-29 (deletion/audit).
->
-> Connected / `beart-server` threat model and §10 acceptance: [cloud/03-security-model.md](cloud/03-security-model.md).
+Developer / operator security model for the local daemon.
+
+> Shared-server operators: [self-host.md](self-host.md), [connect-remote.md](connect-remote.md).
 > Never live-sync `data.db` (Syncthing etc.): [usage.md](usage.md#do-not-sync-the-data-directory).
 
 ## 1. Threat model
 
-**Single-user local machine.** UDS owned by the user (0600); **network attackers out of
+**Single-user local machine.** The local socket file is owned by the user (mode `0600`); **network attackers are out of
 scope.** Real threats, in priority:
 
 1. **Buggy/rogue AI agent** doing destructive or out-of-scope operations (delete a

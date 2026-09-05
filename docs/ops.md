@@ -122,18 +122,18 @@ unless `--force` (with a confirmation).
 - **Offsite (opt-in, default off)** — `[offsite]` after local verify succeeds:
   - `backend = "restic"` (preferred; native encryption) or `"rclone"`
   - Push runs **after** the backup lock is released (never holds the writer path)
-  - **D-CN-09:** `include_config = true` by default — stages `config.toml` (HMAC key /
+  - `include_config = true` by default — stages `config.toml` (HMAC key /
     user token) into the encrypted restic snapshot. Treat restic password / rclone
     credentials with the same care as the HMAC key.
   - For **rclone**, set `assume_encrypted = true` and use an encrypted remote
     (e.g. rclone crypt) when shipping key material.
   - Local backup succeeds even if offsite fails; `beart backup` exits non-zero on
     offsite failure so schedulers notice. `daemon.status` exposes `last_offsite`.
-- **Never live-sync the data directory** (Syncthing / Dropbox / shared folders on
-  `data.db`). That is unsupported and unsafe (SQLite corruption + audit chain break).
-  Use online backups for durability and [`beart-server`](cloud/README.md) for
-  multi-device / cloud agents. `beart doctor` warns if sync markers appear under the
-  data dir.
+- **Never live-sync the data directory** (Syncthing / Dropbox / NFS/SMB / shared
+  folders under `data.db`). Unsupported and unsafe — SQLite wants local disk and one
+  writer process. Use online backups for durability and [`beart-server`](self-host.md)
+  for multi-device / cloud agents. `beart doctor` warns if sync markers appear under
+  the data dir.
 
 ### Offsite example (restic → S3)
 

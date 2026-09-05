@@ -204,7 +204,7 @@ func printMCPConfigHint(token string) {
 	fmt.Println()
 	if remote != "" {
 		fmt.Println("SECURITY: dedicated agent token only — never put personal/bootstrap user tokens in cloud MCP env.")
-		fmt.Println("See docs/cloud/09-cloud-agents.md")
+		fmt.Println("See docs/self-host.md and docs/connect-remote.md")
 	}
 	fmt.Println("For Kilo Code: beart mcp config --token <token> --format kilo")
 	fmt.Println("Run `beart doctor --token <token>` to verify before connecting an agent.")

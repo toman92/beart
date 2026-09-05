@@ -17,7 +17,7 @@ import (
 	"github.com/toman92/beart/internal/server"
 )
 
-// Security acceptance tests for docs/cloud/03-security-model.md §10 (BRT-102).
+// Security acceptance tests for connected-mode §10 criteria (BRT-102; was docs/cloud/03).
 
 func TestSec10_RefusePlaintextAndTLS12(t *testing.T) {
 	dir := t.TempDir()
