@@ -1,4 +1,7 @@
 # Build & Test Commands for AI Agents
+#
+# Human-facing build/test narrative: docs/development.md
+# Keep this file aligned with go.mod / real CI commands.
 
 # Build
 go build ./...

@@ -1,143 +1,32 @@
-# Beart Deployment
+# Deploy (operators)
 
-Beart is a local-native issue tracker with a daemon (beartd), CLI (beart),
-MCP server (beart-mcp), and TUI.
+End-user install: **[docs/install.md](../docs/install.md)**.  
+Shared server: **[docs/self-host.md](../docs/self-host.md)** · Pi: **[docs/self-host-raspberry-pi.md](../docs/self-host-raspberry-pi.md)** · New machine: **[docs/connect-remote.md](../docs/connect-remote.md)**.  
+`beart-server` notes: **[SERVER.md](SERVER.md)**.
+
+This file covers upgrade, config, daemon control, and troubleshooting for a **personal** `beartd` install.
 
 ## Prerequisites
 
-- Linux with **systemd** (user-level service management)
-- Go 1.22+ (only if building from source)
+- Linux with systemd (user services)
+- Go (see [`go.mod`](../go.mod)) only if building from source; Rust for the TUI
 
-## Quick Install (personal mode)
+## Upgrade
 
-```bash
-curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
-```
+Do **not** `cp` over `~/.local/bin/beart-mcp` while MCP hosts are running (`Text file busy`). Use unlink-and-replace via the scripts below.
 
-**Connected mode (`beart-server`):** start with **[docs/self-host.md](../docs/self-host.md)** (secure VPS/Docker for humans + cloud agents). Operator notes: [SERVER.md](SERVER.md).
-
-Or download and inspect first:
-
-```bash
-curl -sLO https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh
-chmod +x install.sh
-./install.sh
-```
-
-The install script:
-1. Detects your architecture (amd64/arm64)
-2. Downloads the latest release binaries from GitHub
-3. Places them in `~/.local/bin/`
-4. Installs the systemd unit to `~/.config/systemd/user/`
-5. Runs `beart init --systemd` if not yet initialized
-6. Starts `beart-daemon` (disables legacy socket activation if present)
-
-## Manual Install (build from source)
-
-```bash
-git clone https://github.com/toman92/beart.git
-cd beart
-
-# Recommended: build, install, start daemon, run doctor
-./deploy/upgrade.sh --tui --restart-mcp
-
-# First-time only (creates config, database, systemd unit)
-beart init --systemd
-systemctl --user enable --now beart-daemon
-```
-
-Low-level manual steps (avoid `cp` over running `beart-mcp` — use `./deploy/upgrade.sh` instead):
-
-```bash
-go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
-mkdir -p ~/.config/systemd/user
-cp deploy/systemd/beart-daemon.service ~/.config/systemd/user/
-beart upgrade --bin-dir ./bin --restart-mcp
-```
-
-## Configuration
-
-Config file: `~/.config/local-tracker/config.toml` (0600)
-
-### Sections
-
-| Section   | Description                            |
-|-----------|----------------------------------------|
-| `[daemon]` | Socket path, data dir, timeouts        |
-| `[limits]` | Frame/body/title size limits           |
-| `[rate_limit]` | Per-actor write rate limiting      |
-| `[backup]` | Automatic backup schedule & retention   |
-| `[logging]` | Log level (debug/info/warn/error) & format (json/logfmt) |
-| `[policy]` | Auto-complete/reopen parent behavior   |
-| `[security]` | HMAC key file, tamper response       |
-
-View the active config (secrets redacted):
-
-```bash
-beart config show
-```
-
-Validate config:
-
-```bash
-beart config validate
-```
-
-## Starting & Stopping the Daemon
-
-```bash
-# Enable and start (daemon creates the socket on startup)
-systemctl --user enable --now beart-daemon
-
-systemctl --user stop beart-daemon
-systemctl --user restart beart-daemon
-systemctl --user status beart-daemon
-```
-
-If you previously used `beart-daemon.socket`, disable it after upgrading:
-
-```bash
-systemctl --user disable --now beart-daemon.socket
-systemctl --user enable --now beart-daemon
-```
-
-## Creating Agent Tokens
-
-```bash
-# Create an agent with default capabilities
-beart agent add my-agent
-
-# Create an agent with custom capabilities
-beart agent add my-agent --caps '{"allow":["issue.*"],"deny":["issue.delete"]}'
-
-# List agents
-beart agent list
-
-# Revoke an agent
-beart agent revoke <agent-id>
-```
-
-## Updating
-
-**Do not** `cp` over `~/.local/bin/beart-mcp` while MCP hosts are running — Linux returns
-`Text file busy`. Use the upgrade script or `beart upgrade` instead (unlink-and-replace).
-
-### From a git checkout (recommended for development)
+### From a git checkout
 
 ```bash
 cd beart
 ./deploy/upgrade.sh --tui --restart-mcp
 ```
-
-This builds, stops the daemon, installs all binaries safely, optionally restarts
-`beart-mcp`, starts the daemon, and runs `beart doctor`.
 
 Options: `--skip-build`, `--no-daemon`, `--tui`, `--restart-mcp`.
 
-### After `beart upgrade` is available in your installed CLI
+### With `beart upgrade`
 
 ```bash
-cd beart
 go build -o bin/ ./cmd/beart ./cmd/beartd ./cmd/beart-mcp
 cargo build --release && cp target/release/beart-tui bin/
 beart upgrade --bin-dir ./bin --tui --restart-mcp
@@ -145,20 +34,9 @@ beart upgrade --bin-dir ./bin --tui --restart-mcp
 
 ### From GitHub releases
 
-```bash
-curl -sL ... | bash   # deploy/install.sh — uses the same safe install path
-```
+Re-run [install.sh](install.sh) (same safe install path as first install).
 
-Or re-run `./install.sh` after pulling a new release tag.
-
-### After any upgrade
-
-```bash
-beart doctor
-```
-
-Toggle Beart MCP off/on in your IDE if `--restart-mcp` was not used and doctor shows
-running `beart-mcp` processes on an old build.
+After any upgrade: `beart doctor`. Toggle Beart MCP in the IDE if doctor shows an old `beart-mcp`.
 
 ### Full reinstall (keep data)
 
@@ -167,63 +45,73 @@ systemctl --user stop beart-daemon
 ./deploy/upgrade.sh --tui --restart-mcp
 ```
 
-Config and database are preserved. Use `beart init --force` only for a true wipe.
+Use `beart init --force` only for a true wipe. Migrations run on daemon restart.
 
-Migrations run automatically on daemon restart.
+## Configuration
 
-## Backups
-
-Automatic backups run on schedule (default weekly Sunday 03:00) and on startup.
-
-Manual backup:
+Config: `~/.config/local-tracker/config.toml` (0600). The `local-tracker` dirname is historical; the product name is Beart. Template: [config.toml.example](config.toml.example).
 
 ```bash
-beart backup
-```
-
-Restore from backup:
-
-```bash
-beart restore ~/.local/share/local-tracker/backups/data-<date>.db
-```
-
-Backups are stored in `~/.local/share/local-tracker/backups/` (0600).
-
-## Troubleshooting
-
-### Check daemon logs
-
-```bash
-journalctl --user -u beart-daemon
-journalctl --user -u beart-daemon -f          # follow live
-journalctl --user -u beart-daemon --since "5m ago"
-```
-
-### Verify audit chain integrity
-
-```bash
-beart audit verify
-```
-
-Exit codes: 0 = clean, 1 = broken (daemon is read-only), 2 = error.
-
-### Check daemon status
-
-```bash
-beart status
-```
-
-Returns version, uptime, connection count, DB size, last backup, chain status.
-
-### Validate config
-
-```bash
+beart config show
 beart config validate
 ```
 
-### Daemon won't start
+| Section | Description |
+|---------|-------------|
+| `[daemon]` | Socket path, data dir, timeouts |
+| `[limits]` | Frame/body/title size limits |
+| `[rate_limit]` | Per-actor write rate limiting |
+| `[backup]` | Schedule and retention |
+| `[logging]` | Level and format |
+| `[policy]` | Parent auto-complete / reopen |
+| `[security]` | HMAC key file, tamper response |
 
-1. Check logs: `journalctl --user -u beart-daemon --no-pager -n 50`
-2. Validate config: `beart config validate`
-3. If migration failed: restore from backup
-4. If audit chain broken: run `beart audit verify` to find the break
+## Daemon control
+
+```bash
+systemctl --user enable --now beart-daemon
+systemctl --user stop beart-daemon
+systemctl --user restart beart-daemon
+systemctl --user status beart-daemon
+```
+
+If you still have legacy socket activation:
+
+```bash
+systemctl --user disable --now beart-daemon.socket
+systemctl --user enable --now beart-daemon
+```
+
+## Agents (personal mode)
+
+```bash
+beart agent add my-agent
+beart agent add my-agent --caps '{"allow":["issue.*"],"deny":["issue.delete"]}'
+beart agent list
+beart agent revoke <agent-id>
+```
+
+For a shared server, mint tokens against `BEART_REMOTE` — see [docs/connect-remote.md](../docs/connect-remote.md).
+
+## Backups
+
+Automatic on schedule (default weekly) and on startup.
+
+```bash
+beart backup
+beart restore ~/.local/share/local-tracker/backups/data-<date>.db
+```
+
+Backups live under `~/.local/share/local-tracker/backups/` (0600). Offsite notes: [docs/ops.md](../docs/ops.md).
+
+## Troubleshooting
+
+```bash
+journalctl --user -u beart-daemon -f
+journalctl --user -u beart-daemon --since "5m ago"
+beart status
+beart audit verify   # 0=clean, 1=broken (read-only), 2=error
+beart config validate
+```
+
+Daemon won't start: check logs → `beart config validate` → restore backup if migration failed → `beart audit verify` if the chain is broken.

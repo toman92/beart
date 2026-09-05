@@ -188,5 +188,5 @@ Filters compose (e.g. project=ENG + label=bug + state=in_progress).
 
 ## 13. Footprint target (D-27)
 
-TUI cold start < 150 ms; tiny binary (no toolkit). Measured in CI (cargo bench + a
-startup-time harness). See `testing.md`.
+TUI cold start < 150 ms; tiny binary (no toolkit). Documented target in
+[testing.md](testing.md) — not yet a failing PR CI gate (core Go microbenchmarks are).

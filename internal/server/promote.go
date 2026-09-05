@@ -116,7 +116,7 @@ func Promote(opts PromoteOptions) error {
 			"This personal data directory was promoted to beart-server tenant %q at %s.\n"+
 				"Do not run beartd as a second live writer against this dataset.\n"+
 				"Use BEART_REMOTE=tls://… against the server instead.\n"+
-				"See docs/cloud/08-migration.md\n",
+				"See docs/migrate.md\n",
 			opts.TenantID,
 			time.Now().UTC().Format(time.RFC3339),
 		)

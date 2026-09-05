@@ -1,59 +1,49 @@
-# Beart — Documentation
+# Documentation
 
-Beart is a local-native issue tracker for Linux: a Linear-like but lighter tool for
-planning and tracking issues **across projects**, designed to be **heavily used by AI
-agents** via a robust MCP implementation. Target properties: efficient, lightweight,
-secure, low-footprint, maintainable, extensible, with a solid roadmap.
+Start here. This map is short on purpose.
 
-## For users
+## Pick a path
 
-| Doc | Scope |
-|-----|-------|
-| **[../README.md](../README.md)** | Project overview, quick start, features, architecture summary |
-| **[self-host.md](self-host.md)** | Secure self-host: humans + cloud agents on one `beart-server` (Option G) |
-| **[usage.md](usage.md)** | Full usage guide: CLI commands, TUI keybindings, agent setup, workflows |
-| **[../deploy/README.md](../deploy/README.md)** | Installation, systemd, config, backups, troubleshooting |
+| Situation | Go to |
+|-----------|--------|
+| First install on **one** PC | [install.md](install.md) |
+| Everyday CLI / terminal UI / agents | [usage.md](usage.md) |
+| Shared server on a **VPS or Docker** | [self-host.md](self-host.md) |
+| Shared server on a **Raspberry Pi** (home) | [self-host-raspberry-pi.md](self-host-raspberry-pi.md) |
+| **New laptop** joining a server that already exists | [connect-remote.md](connect-remote.md) |
+| Move **existing personal data** onto a server | [migrate.md](migrate.md) |
 
-## For developers
+Product overview and quick start: [../README.md](../README.md).
 
-This directory is the **authoritative design** for implementation. The original
-`beart-architecture.md` at the repo root is the starting sketch and is **superseded** by
-these docs where they conflict.
+## Operators
 
-- Read **`decisions.md` first** — it is the locked record of every architectural decision
-  (ADR-style). All other docs elaborate those decisions; if a doc contradicts
-  `decisions.md`, the decision log wins.
-- Every "ROADMAP" item is explicitly out of v1 scope; do not implement it unless
-  re-scoped.
+| Goal | Doc |
+|------|-----|
+| Personal install / upgrades | [../deploy/README.md](../deploy/README.md) |
+| Short `beart-server` deploy notes | [../deploy/SERVER.md](../deploy/SERVER.md) |
 
-| Doc | Scope |
-|-----|-------|
-| [decisions.md](decisions.md) | ADR-style log of all 30 locked decisions (authoritative) |
-| [architecture.md](architecture.md) | Process topology, concurrency model, repo layout, platform scope |
-| [schema.md](schema.md) | Complete SQLite DDL, indexes, FTS5, migrations |
-| [protocol.md](protocol.md) | UDS JSON-RPC 2.0 framing, auth handshake, error catalog, limits, pagination, notifications |
-| [state-and-dag.md](state-and-dag.md) | State transitions, blocker rule, parent-child rollups, DAG cycle detection |
-| [audit-and-deletion.md](audit-and-deletion.md) | HMAC-SHA256 global audit chain, threat model, verification, deletion semantics |
-| [mcp.md](mcp.md) | MCP server, tool/resource surface, error mapping, result shape |
-| [tui.md](tui.md) | ratatui TUI layout, views, keybindings, live updates |
-| [security.md](security.md) | Auth, capabilities, hardening, sandbox, supply chain |
-| [ops.md](ops.md) | Backups, logging, config schema, CLI, first-run, versioning, distribution |
-| [testing.md](testing.md) | Test strategy, CI pipeline, performance/footprint budgets |
-| [roadmap.md](roadmap.md) | Post-v1 roadmap and open risks to watch |
-| [cloud/](cloud/README.md) | **Cloud-native / connected mode** (Option G, BRT-75): analysis, security, deploy, phased plan |
-| [superpowers/specs/2026-06-22-long-term-product-vision.md](superpowers/specs/2026-06-22-long-term-product-vision.md) | Approved long-term vision (D-31) |
-| [superpowers/plans/2026-07-25-cloud-native.md](superpowers/plans/2026-07-25-cloud-native.md) | Cloud-native implementation plan (Option G / `beart-server`) |
+## Develop / contribute
 
-## One-line summary of what changed from the original sketch
+| Goal | Doc |
+|------|-----|
+| How to contribute | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
+| Build, test, layout | [development.md](development.md) |
+| Architecture | [architecture.md](architecture.md) |
+| Protocol, schema, MCP, security, ops | [protocol.md](protocol.md), [schema.md](schema.md), [mcp.md](mcp.md), [security.md](security.md), [ops.md](ops.md) |
+| Report a security issue | [../SECURITY.md](../SECURITY.md) |
+| Code of conduct | [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) |
 
-Topology made explicit (systemd socket-activated Go daemon + Rust TUI + Go stdio MCP
-server); real security model (per-agent tokens + capabilities + every-connection auth);
-honest, unified, **global** HMAC audit chain (the original per-issue nullable chain +
-cascade-delete would have broken tamper-evidence on any deletion); serialized writer
-goroutine + WAL read pool (the original would race the chain head and sequence
-allocation); soft-delete + parent re-parenting (the original cascade was silent mass
-data loss + chain breakage); optimistic versioning + idempotency for multi-agent
-correctness; schema gaps filled (labels, assignee, priority, due date, comments,
-search, `updated_at`, version, actors table, `cycles`→`iterations` rename, event_type
-CHECK fix); and operations added (migrations, backups, journald logging, config/CLI/
-first-run, versioning/distribution, CI-enforced perf budgets).
+## Design detail (still public)
+
+For people changing code or reviewing security — not required to start using Beart.
+
+| Doc | Topic |
+|-----|--------|
+| [state-and-dag.md](state-and-dag.md) | States, blockers, parent/child |
+| [audit-and-deletion.md](audit-and-deletion.md) | Audit history, soft delete |
+| [tui.md](tui.md) | Terminal UI |
+| [testing.md](testing.md) | Tests and CI |
+
+## Local-only material
+
+Planning notes and agent scratchpads live under `docs/internal/` and `.agents/` on developer machines. Both are **gitignored** and not published. See [CONTRIBUTING.md](../CONTRIBUTING.md).

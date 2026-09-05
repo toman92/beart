@@ -222,7 +222,7 @@ END;
 ```
 
 > **Verify** at build time that `modernc.org/sqlite` is compiled with FTS5 enabled (open
-> risk — see `roadmap.md`). FTS5 over comments is roadmap.
+> risk). FTS5 over comments is a future enhancement.
 
 ## Indexes
 

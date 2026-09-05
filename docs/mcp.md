@@ -124,9 +124,9 @@ calls. There are **two connection layers**:
 | **beart-mcp ↔ writer** (UDS or TLS) | Tool calls fail with connection errors | Built-in keepalive + reconnect (below) |
 
 When `BEART_REMOTE=tls://…` is set, dial uses TLS 1.3 to `beart-server` (see
-[cloud/09-cloud-agents.md](cloud/09-cloud-agents.md)). Server outage → clean client errors
+[connect-remote.md](connect-remote.md) and [self-host.md](self-host.md)). Server outage → clean client errors
 within dial/request timeouts; personal UDS datasets on other machines are unaffected if
-those clients leave `BEART_REMOTE` unset (**BRT-100**).
+those clients leave `BEART_REMOTE` unset.
 
 Built-in defenses (writer layer):
 

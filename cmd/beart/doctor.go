@@ -352,7 +352,7 @@ func doctorListenSafetyHint() doctorCheck {
 		Detail: "beart-server requires TLS cert+key (plaintext listen forbidden). " +
 			"Operators: prefer binding a specific host (e.g. 127.0.0.1 or a private IP) " +
 			"or terminate TLS at a reverse proxy — do not expose unauthenticated WAN. " +
-			"Verify with server config / ss -tlnp. See docs/cloud/03-security-model.md",
+			"Verify with server config / ss -tlnp. See docs/security.md and docs/self-host.md",
 	}
 }
 
@@ -372,7 +372,7 @@ func doctorPromotedMarkerCheck(dataDir string, connectedMode bool) doctorCheck {
 		Name:    "promote status",
 		OK:      true,
 		Warning: true,
-		Detail:  "PROMOTED_TO_SERVER present — do not run personal beartd as a second writer; use BEART_REMOTE (docs/cloud/08-migration.md)",
+		Detail:  "PROMOTED_TO_SERVER present — do not run personal beartd as a second writer; use BEART_REMOTE (docs/migrate.md)",
 	}
 }
 
@@ -400,7 +400,7 @@ func doctorUnsafeSyncCheck(dataDir string) doctorCheck {
 		OK:      true,
 		Warning: true,
 		Detail: fmt.Sprintf(
-			"found %v under %s — live sync of data.db is unsupported and unsafe; use beart backup or beart-server (docs/cloud/)",
+			"found %v under %s — live sync of data.db is unsupported and unsafe; use beart backup or beart-server (docs/usage.md)",
 			found, dataDir,
 		),
 	}
