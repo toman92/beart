@@ -54,34 +54,18 @@
 - Pagination cursor pass-through (daemon cursor ↔ MCP `nextCursor` 1:1).
 - Capability denial mapping (`E_CAPABILITY_DENIED`).
 
-## 2. CI pipeline (single, at repo root)
+## 2. What to run locally (no GitHub Actions right now)
 
-```yaml
-# .github/workflows/ci.yml  (sketch)
-jobs:
-  lint:
-    - gofmt -l, go vet, staticcheck, gosec, govulncheck
-    - cargo fmt --check, cargo clippy -- -D warnings
-  test:
-    - go test ./... (unit + integration + golden)
-    - go test -fuzz=FuzzCycleDetection ./internal/core (time-bounded)
-    - go test -fuzz=FuzzFraming ./internal/ipc
-    - go test -fuzz=FuzzAuditChain ./internal/core
-    - cargo test (tui + insta)
-  build:
-    - GOFLAGS=-trimpath go build (static, linux/amd64 + linux/arm64)
-    - cargo build --release (tui)
-    - reproducible-build verification (build twice, compare sha256)
-  budgets:
-    - go test -bench core microbenchmarks (get/search/create/update/dbopen) — fails if exceeded
-    - (targets, not PR-gated yet: idle RSS, binary size, TUI cold start)
-  release: (on tag)
-    - build signed static binaries + checksums + cosign + SLSA provenance
-    - upload artifacts
-```
+There is **no** GitHub Actions CI on this repo at the moment. Use the commands in
+[AGENTS.md](../AGENTS.md) and [development.md](development.md):
 
-- Lint + test + build + budgets run on every PR; release only on tags.
-- Pin the Go + Rust toolchain versions in CI for reproducible builds (D-22, D-26).
+- Lint: `gofmt`, `go vet`, `staticcheck`, `gosec`, `govulncheck`, `cargo fmt` / `clippy`
+- Test: `go test ./...`, time-bounded fuzz targets, `cargo test`
+- Build: static `go build` for linux/amd64 + arm64; `cargo build --release`
+- Budgets: `go test -bench` under `./internal/core/` (see table below)
+- Optional load: `go test -tags=load … ./test/`
+
+Re-adding hosted CI is tracked separately (see BRT-120 / BRT-121).
 
 ## 3. Performance & footprint budgets
 
@@ -96,23 +80,23 @@ activities, ~5 projects, ~20 labels (regenerated deterministically).
 
 | Metric | Budget | Enforced how |
 |--------|--------|--------------|
-| Core DB open | < 200 ms | PR CI `budgets` job (`BenchmarkDBOpen`) |
-| Indexed issue get | < 20 ms | PR CI (`BenchmarkIssueGet`) |
-| FTS5 search | < 100 ms | PR CI (`BenchmarkFTSSearch`) |
-| Mutation create / update_state (+ audit) | < 50 ms | PR CI (`BenchmarkIssueCreate` / `BenchmarkIssueUpdateState`) |
-| Daemon idle RSS | < 30 MB | Target — **not** gated in PR CI today |
-| Daemon cold start (incl. migration) | < 200 ms | Target — **not** gated in PR CI today |
-| Binary size (daemon) | < 15 MB | Target — **not** gated in PR CI today |
-| TUI cold start | < 150 ms | Target — **not** gated in PR CI today |
-| Concurrency | >= 32 conns w/o p99 degradation | Nightly load test (not per-commit) |
+| Core DB open | < 200 ms | Local `BenchmarkDBOpen` |
+| Indexed issue get | < 20 ms | Local `BenchmarkIssueGet` |
+| FTS5 search | < 100 ms | Local `BenchmarkFTSSearch` |
+| Mutation create / update_state (+ audit) | < 50 ms | Local `BenchmarkIssueCreate` / `BenchmarkIssueUpdateState` |
+| Daemon idle RSS | < 30 MB | Target (not automated today) |
+| Daemon cold start (incl. migration) | < 200 ms | Target (not automated today) |
+| Binary size (daemon) | < 15 MB | Target (not automated today) |
+| TUI cold start | < 150 ms | Target (not automated today) |
+| Concurrency | >= 32 conns w/o p99 degradation | Optional load test (`-tags=load`) |
 
-PR CI fails the build when the **gated core microbenchmarks** exceed the ns budgets
-above. RSS / binary size / TUI cold-start / full end-to-end p99 remain documented
-targets until harnesses land in CI.
+Run the core microbenchmarks locally and treat overruns as failures before you merge.
+RSS / binary size / TUI cold-start / full end-to-end p99 remain documented targets.
 
-## 4. Nightly load test
+## 4. Load test (optional)
 
-- **Not per-commit** (too slow). Runs nightly on the main branch.
+- Too slow for every commit. Run when you care about sustained multi-agent load:
+  `go test -tags=load -count=1 -timeout=15m ./test/ -v`
 - Spawns the daemon + N simulated agent clients (e.g. 32) doing a mixed read/write
   workload (list, get, create, update_state, add_dependency, search) for a fixed
   duration (e.g. 10 min).
