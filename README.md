@@ -3,6 +3,8 @@
 A local-first issue tracker for Linux. Plan and track work across projects — for people and AI agents.
 
 > **Beart** (pronounced *byart*) is an Irish word for *plan*, *measure*, *action*, or *step*. Sounds like “Bart” with a light *y* after the *b*.
+>
+> The icon is a minimalist three-stone cairn—a quiet nod to Beart’s Irish roots and to stacked stones traditionally used to mark trails and steps, kept calm and free of clichés.
 
 No cloud account required. No telemetry. Data stays on your machine by default. You can optionally run one shared server so several devices and AI agents use the same projects.
 
