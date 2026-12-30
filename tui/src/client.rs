@@ -2,7 +2,7 @@ use crate::proto;
 use anyhow::{bail, Context, Result};
 use native_tls::{Protocol, TlsConnector, TlsStream};
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, Read};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const TLS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const TLS_IO_POLL_TIMEOUT: Duration = Duration::from_millis(20);
+const TLS_IO_ACTIVE_TIMEOUT: Duration = Duration::from_millis(15);
+const TLS_IO_IDLE_TIMEOUT: Duration = Duration::from_millis(100);
 
 enum WriteHandle {
     Unix(Arc<Mutex<UnixStream>>),
@@ -174,7 +175,7 @@ fn connect_tls(remote_url: &str, token: &str) -> Result<Client> {
 
     tls_stream
         .get_mut()
-        .set_read_timeout(Some(TLS_IO_POLL_TIMEOUT))
+        .set_read_timeout(Some(TLS_IO_ACTIVE_TIMEOUT))
         .context("set TLS poll read timeout")?;
 
     let pending: Arc<Mutex<HashMap<String, Sender<ResponseEnvelope>>>> =
@@ -187,7 +188,13 @@ fn connect_tls(remote_url: &str, token: &str) -> Result<Client> {
     let notif_tx_clone = notif_tx.clone();
     let stop_clone = stop.clone();
     let io_handle = thread::spawn(move || {
-        tls_io_loop(tls_stream, write_rx, &pending_clone, &notif_tx_clone, &stop_clone);
+        tls_io_loop(
+            tls_stream,
+            write_rx,
+            &pending_clone,
+            &notif_tx_clone,
+            &stop_clone,
+        );
     });
 
     let writer = WriteHandle::Tls { tx: write_tx, stop };
@@ -391,7 +398,14 @@ fn dispatch_frame(
     }
 }
 
-fn notify_closed(notif_tx: &Sender<NotificationEnvelope>) {
+fn notify_closed(
+    pending: &Arc<Mutex<HashMap<String, Sender<ResponseEnvelope>>>>,
+    notif_tx: &Sender<NotificationEnvelope>,
+) {
+    // Wake every waiting caller immediately instead of letting each hang for REQUEST_TIMEOUT.
+    if let Ok(mut p) = pending.lock() {
+        p.clear();
+    }
     let _ = notif_tx.send(NotificationEnvelope {
         raw: Vec::new(),
         notification: proto::Notification {
@@ -400,6 +414,83 @@ fn notify_closed(notif_tx: &Sender<NotificationEnvelope>) {
             params: None,
         },
     });
+}
+
+/// Stateful length-prefixed frame reader that preserves partial reads across
+/// `WouldBlock`/`TimedOut` errors so fragmented responses are never corrupted.
+struct FrameReader {
+    len_buf: [u8; 4],
+    len_pos: usize,
+    body_buf: Vec<u8>,
+    body_pos: usize,
+}
+
+impl FrameReader {
+    fn new() -> Self {
+        Self {
+            len_buf: [0u8; 4],
+            len_pos: 0,
+            body_buf: Vec::new(),
+            body_pos: 0,
+        }
+    }
+
+    fn try_read_frame<R: Read>(&mut self, reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+        while self.len_pos < 4 {
+            match reader.read(&mut self.len_buf[self.len_pos..]) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        ErrorKind::UnexpectedEof,
+                        "connection closed while reading frame header",
+                    ));
+                }
+                Ok(n) => self.len_pos += n,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return Ok(None);
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+
+        if self.body_buf.is_empty() {
+            let length = u32::from_be_bytes(self.len_buf);
+            if length > proto::MAX_FRAME_SIZE {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("frame too large: {length} bytes"),
+                ));
+            }
+            if length == 0 {
+                self.len_pos = 0;
+                return Ok(Some(Vec::new()));
+            }
+            self.body_buf = vec![0u8; length as usize];
+            self.body_pos = 0;
+        }
+
+        while self.body_pos < self.body_buf.len() {
+            match reader.read(&mut self.body_buf[self.body_pos..]) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        ErrorKind::UnexpectedEof,
+                        "connection closed while reading frame body",
+                    ));
+                }
+                Ok(n) => self.body_pos += n,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return Ok(None);
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+
+        let frame = std::mem::take(&mut self.body_buf);
+        self.len_pos = 0;
+        self.body_pos = 0;
+        Ok(Some(frame))
+    }
 }
 
 fn read_loop_unix(
@@ -411,7 +502,7 @@ fn read_loop_unix(
         match proto::read_frame(&mut stream) {
             Ok(data) => dispatch_frame(data, pending, notif_tx),
             Err(_) => {
-                notify_closed(notif_tx);
+                notify_closed(pending, notif_tx);
                 return;
             }
         }
@@ -425,6 +516,9 @@ fn tls_io_loop(
     notif_tx: &Sender<NotificationEnvelope>,
     stop: &Arc<AtomicBool>,
 ) {
+    let mut frame_reader = FrameReader::new();
+    let mut current_timeout = TLS_IO_ACTIVE_TIMEOUT;
+
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
@@ -434,7 +528,7 @@ fn tls_io_loop(
             match write_rx.try_recv() {
                 Ok(raw) => {
                     if proto::write_frame(&mut stream, &raw).is_err() {
-                        notify_closed(notif_tx);
+                        notify_closed(pending, notif_tx);
                         return;
                     }
                 }
@@ -443,13 +537,22 @@ fn tls_io_loop(
             }
         }
 
-        match proto::read_frame(&mut stream) {
-            Ok(data) => dispatch_frame(data, pending, notif_tx),
-            Err(e) => {
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
-                    continue;
-                }
-                notify_closed(notif_tx);
+        let has_pending = pending.lock().map(|p| !p.is_empty()).unwrap_or(false);
+        let desired_timeout = if has_pending {
+            TLS_IO_ACTIVE_TIMEOUT
+        } else {
+            TLS_IO_IDLE_TIMEOUT
+        };
+        if desired_timeout != current_timeout {
+            let _ = stream.get_mut().set_read_timeout(Some(desired_timeout));
+            current_timeout = desired_timeout;
+        }
+
+        match frame_reader.try_read_frame(&mut stream) {
+            Ok(Some(data)) => dispatch_frame(data, pending, notif_tx),
+            Ok(None) => continue,
+            Err(_) => {
+                notify_closed(pending, notif_tx);
                 return;
             }
         }
@@ -508,7 +611,70 @@ impl Drop for Client {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_remote_url;
+    use super::{notify_closed, parse_remote_url, FrameReader, ResponseEnvelope};
+    use std::collections::HashMap;
+    use std::io::{self, ErrorKind, Read};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    struct FragmentedReader {
+        chunks: Vec<Result<Vec<u8>, ErrorKind>>,
+        idx: usize,
+    }
+
+    impl Read for FragmentedReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.idx >= self.chunks.len() {
+                return Ok(0);
+            }
+            let item = &self.chunks[self.idx];
+            self.idx += 1;
+            match item {
+                Ok(bytes) => {
+                    let n = bytes.len().min(buf.len());
+                    buf[..n].copy_from_slice(&bytes[..n]);
+                    Ok(n)
+                }
+                Err(kind) => Err(io::Error::new(*kind, "simulated timeout")),
+            }
+        }
+    }
+
+    #[test]
+    fn frame_reader_preserves_partial_header_and_body_across_would_block() {
+        let payload = br#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#.to_vec();
+        let len_bytes = (payload.len() as u32).to_be_bytes();
+        let mut r = FragmentedReader {
+            chunks: vec![
+                Ok(len_bytes[..2].to_vec()),
+                Err(ErrorKind::WouldBlock),
+                Ok(len_bytes[2..].to_vec()),
+                Err(ErrorKind::TimedOut),
+                Ok(payload[..10].to_vec()),
+                Err(ErrorKind::WouldBlock),
+                Ok(payload[10..].to_vec()),
+            ],
+            idx: 0,
+        };
+        let mut fr = FrameReader::new();
+        assert!(fr.try_read_frame(&mut r).unwrap().is_none());
+        assert!(fr.try_read_frame(&mut r).unwrap().is_none());
+        assert!(fr.try_read_frame(&mut r).unwrap().is_none());
+        let got = fr.try_read_frame(&mut r).unwrap().expect("complete frame");
+        assert_eq!(got, payload);
+    }
+
+    #[test]
+    fn notify_closed_wakes_pending_callers_immediately() {
+        let pending: Arc<Mutex<HashMap<String, mpsc::Sender<ResponseEnvelope>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = mpsc::channel();
+        pending.lock().unwrap().insert("42".into(), tx);
+        let (notif_tx, _notif_rx) = mpsc::channel();
+
+        notify_closed(&pending, &notif_tx);
+        assert!(pending.lock().unwrap().is_empty());
+        assert!(rx.try_recv().is_err());
+    }
 
     #[test]
     fn parse_valid_tls_url() {
