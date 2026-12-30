@@ -2,6 +2,7 @@
 #
 # Human-facing build/test narrative: docs/development.md
 # Keep this file aligned with go.mod / real CI commands.
+# Hosted CI: .github/workflows/ci.yml (lint-and-test + footprint).
 
 # Build
 go build ./...
@@ -19,6 +20,12 @@ cargo test
 
 # Run benchmarks (performance budgets)
 go test -bench . -benchmem -count=5 ./internal/core/
+go test ./internal/core/ -run TestPerfBudgets -count=1 -timeout 120s
+
+# Footprint checks (binary size hard gate; RSS + TUI cold start warn by default)
+./scripts/ci/footprint.sh
+# Make RSS and TUI timing fail the run:
+# FOOTPRINT_STRICT=1 ./scripts/ci/footprint.sh
 
 # Lint
 gofmt -l .

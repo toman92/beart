@@ -3,7 +3,6 @@ package client
 import (
 	"bufio"
 	"context"
-	"errors"
 	"net"
 	"sync"
 	"time"
@@ -74,5 +73,3 @@ func (c *conn) Close() error {
 func (c *conn) RemoteAddr() net.Addr {
 	return c.raw.RemoteAddr()
 }
-
-var errConnClosed = errors.New("connection closed")

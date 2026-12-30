@@ -44,7 +44,7 @@ go test ./... -count=1 -timeout 120s
 cargo test
 ```
 
-More: [testing.md](testing.md). Automation command cheat sheet: [AGENTS.md](../AGENTS.md).
+Hosted CI and footprint checks: [testing.md](testing.md). Automation command cheat sheet: [AGENTS.md](../AGENTS.md).
 
 ## Local daemon
 

@@ -13,8 +13,8 @@ import (
 type NotificationHandler func(proto.Notification)
 
 type Subscription struct {
-	ID    string
-	unsub func() error
+	ID     string
+	unsub  func() error
 	closed atomic.Bool
 }
 

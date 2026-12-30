@@ -5,10 +5,14 @@ mod proto;
 mod ui;
 
 use crate::app::App;
-use crate::ui::input::{handle_f_leader, handle_f_state_sub, handle_g_leader, handle_key, handle_o_leader, InputResult};
+use crate::ui::input::{
+    handle_f_leader, handle_f_state_sub, handle_g_leader, handle_key, handle_o_leader, InputResult,
+};
 use anyhow::{Context, Result};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
 use crossterm::ExecutableCommand;
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
@@ -26,20 +30,22 @@ fn main() -> Result<()> {
                 return t;
             }
         }
-        eprintln!("BEART_TOKEN not set and no user_token found in {}", config_path);
+        eprintln!(
+            "BEART_TOKEN not set and no user_token found in {}",
+            config_path
+        );
         std::process::exit(1);
     });
 
     let socket_path = std::env::var("BEART_SOCKET_PATH").unwrap_or_else(|_| {
-        let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
-            .unwrap_or_else(|_| {
-                let uid = std::fs::read_to_string("/proc/self/loginuid")
-                    .ok()
-                    .and_then(|s| s.trim().parse::<u32>().ok())
-                    .map(|u| format!("/run/user/{}", u))
-                    .unwrap_or_else(|| "/run/user/1000".to_string());
-                uid
-            });
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| {
+            let uid = std::fs::read_to_string("/proc/self/loginuid")
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .map(|u| format!("/run/user/{}", u))
+                .unwrap_or_else(|| "/run/user/1000".to_string());
+            uid
+        });
         format!("{}/local-tracker/core.sock", runtime_dir)
     });
 
@@ -55,10 +61,11 @@ fn main() -> Result<()> {
     log::info("subscribed to daemon notifications");
 
     enable_raw_mode().context("enable raw mode")?;
-    stdout().execute(EnterAlternateScreen).context("enter alternate screen")?;
+    stdout()
+        .execute(EnterAlternateScreen)
+        .context("enter alternate screen")?;
 
-    let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))
-        .context("create terminal")?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout())).context("create terminal")?;
     terminal.clear().context("clear terminal")?;
 
     let mut app = App::new(beart_client, socket_path, token);
@@ -82,7 +89,9 @@ fn main() -> Result<()> {
     );
 
     disable_raw_mode().context("disable raw mode")?;
-    stdout().execute(LeaveAlternateScreen).context("leave alternate screen")?;
+    stdout()
+        .execute(LeaveAlternateScreen)
+        .context("leave alternate screen")?;
     terminal.show_cursor().ok();
 
     result
@@ -180,7 +189,8 @@ fn run_event_loop(
         if last_tick.elapsed() >= tick_rate {
             *last_tick = Instant::now();
             app.tick_status_bar();
-            app.notifications.retain(|t| t.created_at.elapsed() < Duration::from_secs(5));
+            app.notifications
+                .retain(|t| t.created_at.elapsed() < Duration::from_secs(5));
             if let Some((ref _msg, when)) = app.status_message {
                 if when.elapsed() > Duration::from_secs(10) {
                     app.status_message = None;

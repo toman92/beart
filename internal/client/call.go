@@ -11,7 +11,7 @@ import (
 )
 
 type pendingCall struct {
-	ch   chan callResult
+	ch chan callResult
 }
 
 type callResult struct {
@@ -20,9 +20,9 @@ type callResult struct {
 }
 
 type caller struct {
-	mu       sync.Mutex
-	pending  map[string]*pendingCall
-	nextID   atomic.Int64
+	mu      sync.Mutex
+	pending map[string]*pendingCall
+	nextID  atomic.Int64
 }
 
 func newCaller() *caller {
@@ -43,16 +43,6 @@ func (cl *caller) registerPending(id string) *pendingCall {
 	cl.pending[id] = pc
 	cl.mu.Unlock()
 	return pc
-}
-
-func (cl *caller) resolvePending(id string, resp proto.Response, err error) {
-	cl.mu.Lock()
-	pc, ok := cl.pending[id]
-	delete(cl.pending, id)
-	cl.mu.Unlock()
-	if ok {
-		pc.ch <- callResult{resp: resp, err: err}
-	}
 }
 
 func (cl *caller) removePending(id string) {

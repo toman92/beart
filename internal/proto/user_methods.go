@@ -3,8 +3,8 @@ package proto
 // UserAddParams mints a human actor (server multi-human / BRT-105).
 // Same token shape as agents (bt_…); default capabilities are AllCapabilities.
 type UserAddParams struct {
-	Name         string          `json:"name"`
-	Capabilities *CapabilitySet  `json:"capabilities,omitempty"`
+	Name         string         `json:"name"`
+	Capabilities *CapabilitySet `json:"capabilities,omitempty"`
 }
 
 type UserRevokeParams struct {

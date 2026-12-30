@@ -193,9 +193,9 @@ func verifySQLiteFile(path string) error {
 }
 
 func copyFile(src, dst string) error {
-	in, err := os.ReadFile(src)
+	in, err := os.ReadFile(src) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, in, 0600)
+	return os.WriteFile(dst, in, 0600) // #nosec G703 -- path is chosen by the local operator or process config
 }

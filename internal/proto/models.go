@@ -21,17 +21,17 @@ type Issue struct {
 }
 
 type Project struct {
-	ID                  string  `json:"id"`
-	Name                string  `json:"name"`
-	Identifier          string  `json:"identifier"`
-	Description         string  `json:"description"`
+	ID                 string  `json:"id"`
+	Name               string  `json:"name"`
+	Identifier         string  `json:"identifier"`
+	Description        string  `json:"description"`
 	AutoCompleteParent string  `json:"auto_complete_parent"`
 	AutoReopenParent   bool    `json:"auto_reopen_parent"`
-	Version             int     `json:"version"`
-	DeletedAt           *string `json:"deleted_at,omitempty"`
-	DeletedBy           *string `json:"deleted_by,omitempty"`
-	CreatedAt           string  `json:"created_at"`
-	UpdatedAt           string  `json:"updated_at"`
+	Version            int     `json:"version"`
+	DeletedAt          *string `json:"deleted_at,omitempty"`
+	DeletedBy          *string `json:"deleted_by,omitempty"`
+	CreatedAt          string  `json:"created_at"`
+	UpdatedAt          string  `json:"updated_at"`
 }
 
 type Iteration struct {

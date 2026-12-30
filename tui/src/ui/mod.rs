@@ -137,8 +137,7 @@ fn render_sidebar(frame: &mut Frame, area: Rect, app: &mut App) {
         .title("Nav");
 
     let list = List::new(list_items).block(block);
-    app.sidebar_list_state
-        .select(Some(app.sidebar_selected));
+    app.sidebar_list_state.select(Some(app.sidebar_selected));
     frame.render_stateful_widget(list, area, &mut app.sidebar_list_state);
 }
 
@@ -215,76 +214,77 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
         )))]
     } else {
         app.issues
-        .iter()
-        .enumerate()
-        .map(|(i, issue)| {
-            let glyph = state_glyph(&issue.state);
-            let p_glyph = priority_glyph(&issue.priority);
-            let assignee = issue
-                .assignee_id
-                .as_ref()
-                .map(|a| format!("@{}", app.actor_display_name(a)))
-                .unwrap_or_default();
-            let due = issue
-                .due_date
-                .as_ref()
-                .map(|d| format!(" {}", d))
-                .unwrap_or_default();
+            .iter()
+            .enumerate()
+            .map(|(i, issue)| {
+                let glyph = state_glyph(&issue.state);
+                let p_glyph = priority_glyph(&issue.priority);
+                let assignee = issue
+                    .assignee_id
+                    .as_ref()
+                    .map(|a| format!("@{}", app.actor_display_name(a)))
+                    .unwrap_or_default();
+                let due = issue
+                    .due_date
+                    .as_ref()
+                    .map(|d| format!(" {}", d))
+                    .unwrap_or_default();
 
-            let is_selected = i == app.selected_issue_idx;
-            let bg = if is_selected {
-                Color::DarkGray
-            } else {
-                Color::Reset
-            };
-            let style = Style::default().bg(bg);
-
-            let key = format!(" {:<9}", issue.issue_key);
-            let glyph_s = format!(" {}", glyph);
-            let pri_s = format!(" {}", p_glyph);
-            let prefix_cols = key.chars().count() + glyph_s.chars().count() + pri_s.chars().count();
-            let suffix_cols = assignee.chars().count() + due.chars().count();
-            let title_width = inner_width
-                .saturating_sub(prefix_cols + suffix_cols + 1)
-                .max(1);
-            let title_lines = wrap_text(&issue.title, title_width);
-            let indent = " ".repeat(prefix_cols);
-
-            let key_style = Style::default().fg(Color::Cyan);
-            let glyph_style = Style::default().fg(state_color(&issue.state));
-            let pri_style = Style::default().fg(priority_color(&issue.priority));
-            let assignee_style = Style::default().fg(Color::Yellow);
-            let due_style = Style::default().fg(Color::DarkGray);
-
-            let mut lines: Vec<Line> = Vec::with_capacity(title_lines.len());
-            for (ti, title_part) in title_lines.iter().enumerate() {
-                let is_last = ti == title_lines.len() - 1;
-                if ti == 0 {
-                    let mut spans = vec![
-                        Span::styled(key.clone(), key_style),
-                        Span::styled(glyph_s.clone(), glyph_style),
-                        Span::styled(pri_s.clone(), pri_style),
-                        Span::raw(format!(" {title_part}")),
-                    ];
-                    if is_last {
-                        spans.push(Span::styled(assignee.clone(), assignee_style));
-                        spans.push(Span::styled(due.clone(), due_style));
-                    }
-                    lines.push(Line::from(spans));
-                } else if is_last {
-                    lines.push(Line::from(vec![
-                        Span::raw(format!("{indent}{title_part}")),
-                        Span::styled(assignee.clone(), assignee_style),
-                        Span::styled(due.clone(), due_style),
-                    ]));
+                let is_selected = i == app.selected_issue_idx;
+                let bg = if is_selected {
+                    Color::DarkGray
                 } else {
-                    lines.push(Line::from(format!("{indent}{title_part}")));
-                }
-            }
+                    Color::Reset
+                };
+                let style = Style::default().bg(bg);
 
-            ListItem::new(Text::from(lines)).style(style)
-        })
-        .collect()
+                let key = format!(" {:<9}", issue.issue_key);
+                let glyph_s = format!(" {}", glyph);
+                let pri_s = format!(" {}", p_glyph);
+                let prefix_cols =
+                    key.chars().count() + glyph_s.chars().count() + pri_s.chars().count();
+                let suffix_cols = assignee.chars().count() + due.chars().count();
+                let title_width = inner_width
+                    .saturating_sub(prefix_cols + suffix_cols + 1)
+                    .max(1);
+                let title_lines = wrap_text(&issue.title, title_width);
+                let indent = " ".repeat(prefix_cols);
+
+                let key_style = Style::default().fg(Color::Cyan);
+                let glyph_style = Style::default().fg(state_color(&issue.state));
+                let pri_style = Style::default().fg(priority_color(&issue.priority));
+                let assignee_style = Style::default().fg(Color::Yellow);
+                let due_style = Style::default().fg(Color::DarkGray);
+
+                let mut lines: Vec<Line> = Vec::with_capacity(title_lines.len());
+                for (ti, title_part) in title_lines.iter().enumerate() {
+                    let is_last = ti == title_lines.len() - 1;
+                    if ti == 0 {
+                        let mut spans = vec![
+                            Span::styled(key.clone(), key_style),
+                            Span::styled(glyph_s.clone(), glyph_style),
+                            Span::styled(pri_s.clone(), pri_style),
+                            Span::raw(format!(" {title_part}")),
+                        ];
+                        if is_last {
+                            spans.push(Span::styled(assignee.clone(), assignee_style));
+                            spans.push(Span::styled(due.clone(), due_style));
+                        }
+                        lines.push(Line::from(spans));
+                    } else if is_last {
+                        lines.push(Line::from(vec![
+                            Span::raw(format!("{indent}{title_part}")),
+                            Span::styled(assignee.clone(), assignee_style),
+                            Span::styled(due.clone(), due_style),
+                        ]));
+                    } else {
+                        lines.push(Line::from(format!("{indent}{title_part}")));
+                    }
+                }
+
+                ListItem::new(Text::from(lines)).style(style)
+            })
+            .collect()
     };
 
     let block = Block::default()
@@ -297,8 +297,7 @@ fn render_issue_list(frame: &mut Frame, area: Rect, app: &mut App) {
         .title(title);
 
     let list = List::new(list_items).block(block);
-    app.issue_list_state
-        .select(Some(app.selected_issue_idx));
+    app.issue_list_state.select(Some(app.selected_issue_idx));
     frame.render_stateful_widget(list, area, &mut app.issue_list_state);
 }
 
@@ -322,22 +321,16 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &mut App) {
         let scroll = app.detail_scroll.min(total.saturating_sub(avail_height));
         app.detail_scroll = scroll;
 
-        let visible_lines: Vec<Line> = lines
-            .into_iter()
-            .skip(scroll)
-            .take(avail_height)
-            .collect();
+        let visible_lines: Vec<Line> = lines.into_iter().skip(scroll).take(avail_height).collect();
 
         let paragraph = Paragraph::new(visible_lines)
             .block(block)
             .wrap(Wrap { trim: false });
         frame.render_widget(paragraph, area);
     } else {
-        let paragraph = Paragraph::new(Line::from(Span::raw(
-            "Select an issue to view details",
-        )))
-        .block(block)
-        .style(Style::default().fg(Color::DarkGray));
+        let paragraph = Paragraph::new(Line::from(Span::raw("Select an issue to view details")))
+            .block(block)
+            .style(Style::default().fg(Color::DarkGray));
         frame.render_widget(paragraph, area);
         app.detail_total_lines = 0;
         app.detail_visible_lines = 0;
@@ -415,17 +408,16 @@ fn build_detail_lines(app: &App) -> Option<Vec<Line<'static>>> {
                 vec![
                     Span::styled(
                         format!(" {} ", l.name),
-                        Style::default()
-                            .bg(label_color(&l.color))
-                            .fg(Color::Black),
+                        Style::default().bg(label_color(&l.color)).fg(Color::Black),
                     ),
                     Span::raw(" "),
                 ]
             })
             .collect();
-        lines.push(Line::from(vec![
-            Span::styled("labels: ", Style::default().fg(Color::DarkGray)),
-        ]));
+        lines.push(Line::from(vec![Span::styled(
+            "labels: ",
+            Style::default().fg(Color::DarkGray),
+        )]));
         lines.push(Line::from(label_spans));
     }
 
@@ -519,7 +511,10 @@ fn build_detail_lines(app: &App) -> Option<Vec<Line<'static>>> {
                     Style::default().fg(Color::Yellow),
                 ),
                 Span::styled(
-                    format!("  {}", &comment.created_at[..19.min(comment.created_at.len())]),
+                    format!(
+                        "  {}",
+                        &comment.created_at[..19.min(comment.created_at.len())]
+                    ),
                     Style::default().fg(Color::DarkGray),
                 ),
             ]));
@@ -671,10 +666,7 @@ fn status_hint_groups(view: View) -> &'static [&'static str] {
             "? help · q quit · s state",
             "h/l column · {/} move · j/k scroll",
         ],
-        View::Activity => &[
-            "? help · q quit · j/k scroll",
-            "] load more",
-        ],
+        View::Activity => &["? help · q quit · j/k scroll", "] load more"],
         _ => &[
             "? help · q quit · s state · u undo",
             "a assign · l label · p priority · n new",
@@ -776,9 +768,7 @@ pub fn render_command_palette(frame: &mut Frame, area: Rect, palette: &CommandPa
 
     frame.render_widget(Clear, clear_area);
 
-    let input_style = Style::default()
-        .fg(Color::White)
-        .bg(Color::Black);
+    let input_style = Style::default().fg(Color::White).bg(Color::Black);
 
     let input_text = if palette.input.is_empty() {
         "Type a command...".to_string()
@@ -787,7 +777,12 @@ pub fn render_command_palette(frame: &mut Frame, area: Rect, palette: &CommandPa
     };
 
     let input_line = Line::from(vec![
-        Span::styled("> ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "> ",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(input_text, input_style),
     ]);
 
@@ -840,12 +835,10 @@ pub fn render_command_palette(frame: &mut Frame, area: Rect, palette: &CommandPa
 
     let inner_input_area = block.inner(input_area);
     frame.render_widget(Clear, inner_input_area);
-    let input_paragraph =
-        Paragraph::new(input_line).style(Style::default().bg(Color::Black));
+    let input_paragraph = Paragraph::new(input_line).style(Style::default().bg(Color::Black));
     frame.render_widget(input_paragraph, inner_input_area);
 
-    let list_block = Block::default()
-        .style(Style::default().bg(Color::Black));
+    let list_block = Block::default().style(Style::default().bg(Color::Black));
     let inner_list_area = list_block.inner(list_area);
     frame.render_widget(Clear, inner_list_area);
     let list_widget = List::new(items).style(Style::default().bg(Color::Black));
@@ -900,12 +893,10 @@ pub fn render_help_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
     let end = (scroll + visible).min(lines.len());
     let visible_lines: Vec<Line> = lines[scroll..end].to_vec();
 
-    let footer = Line::from(vec![
-        Span::styled(
-            format!("j/k scroll · {}/{}", scroll + 1, lines.len().max(1)),
-            Style::default().fg(Color::DarkGray),
-        ),
-    ]);
+    let footer = Line::from(vec![Span::styled(
+        format!("j/k scroll · {}/{}", scroll + 1, lines.len().max(1)),
+        Style::default().fg(Color::DarkGray),
+    )]);
 
     let paragraph = Paragraph::new(visible_lines)
         .block(Block::default())
@@ -948,7 +939,10 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
     }
     vec![
         section("Navigation"),
-        item("j/k  ↑/↓", "Move selection · scroll detail pane when focused"),
+        item(
+            "j/k  ↑/↓",
+            "Move selection · scroll detail pane when focused",
+        ),
         item("h/l  ←/→", "Move focus between panes"),
         item("Tab", "Cycle focus: sidebar → list → detail"),
         item("Enter", "Sidebar: apply filter · List: show issue detail"),
@@ -984,7 +978,10 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("d", "Set due date (modal)"),
         item("c", "Add comment (modal)"),
         item("x", "Delete issue (confirm)"),
-        item("o w/u/c/p/d/k", "Sort by workflow/updated/created/priority/due/key"),
+        item(
+            "o w/u/c/p/d/k",
+            "Sort by workflow/updated/created/priority/due/key",
+        ),
         item("O", "Toggle sort asc/desc"),
         item("n", "Create issue (modal: Tab fields, Enter submit)"),
         Line::from(""),
@@ -1008,12 +1005,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
     use crate::app::{ConfirmModal, CreateIssueField, CreateIssueModal, Modal, TextInputModal};
 
     let (title, body_lines, popup_height): (String, Vec<Line>, u16) = match &app.modal {
-        Modal::TextInput(TextInputModal {
-            title,
-            input,
-            kind: _,
-            ..
-        }) => {
+        Modal::TextInput(TextInputModal { title, input, .. }) => {
             let line = Line::from(vec![
                 Span::styled("> ", Style::default().fg(Color::Cyan)),
                 Span::raw(input.clone()),
@@ -1049,7 +1041,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
 
             let field_style = |active: bool| {
                 if active {
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(Color::DarkGray)
                 }
@@ -1074,7 +1068,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
                 "  Title: "
             };
             let title_line = Line::from(vec![
-                Span::styled(title_prefix, field_style(*focused == CreateIssueField::Title)),
+                Span::styled(
+                    title_prefix,
+                    field_style(*focused == CreateIssueField::Title),
+                ),
                 Span::raw(title[..*title_cursor].to_string()),
                 Span::styled(
                     title.get(*title_cursor..).unwrap_or("").to_string(),
@@ -1094,7 +1091,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
                 ),
                 Span::raw(description[..*description_cursor].to_string()),
                 Span::styled(
-                    description.get(*description_cursor..).unwrap_or("").to_string(),
+                    description
+                        .get(*description_cursor..)
+                        .unwrap_or("")
+                        .to_string(),
                     Style::default().add_modifier(Modifier::REVERSED),
                 ),
             ]);
@@ -1115,7 +1115,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
         Modal::None => return,
     };
 
-    let popup_width = title.len().max(50).min(area.width.saturating_sub(4) as usize) as u16;
+    let popup_width = title
+        .len()
+        .max(50)
+        .min(area.width.saturating_sub(4) as usize) as u16;
     let popup_height = popup_height.min(area.height.saturating_sub(2));
     let popup_x = (area.width.saturating_sub(popup_width)) / 2;
     let popup_y = area.height / 2;
@@ -1336,7 +1339,11 @@ mod wrap_tests {
         let compact = " All·42";
         let hints = status_hint_groups(View::AllIssues);
         let (line, marquee) = compose_status_line(summary, compact, hints, 120, 0);
-        assert!(text_width(&line) <= 120, "line width {}: {line}", text_width(&line));
+        assert!(
+            text_width(&line) <= 120,
+            "line width {}: {line}",
+            text_width(&line)
+        );
         assert!(!marquee);
     }
 
@@ -1363,7 +1370,11 @@ mod wrap_tests {
         let compact = " All·42";
         let hints = status_hint_groups(View::AllIssues);
         let (line, marquee) = compose_status_line(summary, compact, hints, 50, 0);
-        assert!(text_width(&line) <= 50, "line width {}: {line}", text_width(&line));
+        assert!(
+            text_width(&line) <= 50,
+            "line width {}: {line}",
+            text_width(&line)
+        );
         assert!(marquee);
         assert!(line.contains("help") || line.contains("state"));
     }

@@ -163,7 +163,7 @@ func (h *CoreHandler) handleProjectGet(ctx context.Context, rc proto.RequestCont
 func (h *CoreHandler) handleProjectList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.ProjectListParams
 	if req.Params != nil {
-		json.Unmarshal(req.Params, &params)
+		_ = json.Unmarshal(req.Params, &params)
 	}
 	projects, err := h.store.ListProjects(readDB(h.db), params.Limit)
 	if err != nil {
@@ -189,7 +189,7 @@ func (h *CoreHandler) handleIterationGet(ctx context.Context, rc proto.RequestCo
 func (h *CoreHandler) handleIterationList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.IterationListParams
 	if req.Params != nil {
-		json.Unmarshal(req.Params, &params)
+		_ = json.Unmarshal(req.Params, &params)
 	}
 	its, err := h.store.ListIterations(readDB(h.db), params.ProjectID, params.Limit)
 	if err != nil {
@@ -215,7 +215,7 @@ func (h *CoreHandler) handleLabelGet(ctx context.Context, rc proto.RequestContex
 func (h *CoreHandler) handleLabelList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.LabelListParams
 	if req.Params != nil {
-		json.Unmarshal(req.Params, &params)
+		_ = json.Unmarshal(req.Params, &params)
 	}
 	labels, err := h.store.ListLabels(readDB(h.db), params.ProjectID, params.Limit)
 	if err != nil {
@@ -306,7 +306,7 @@ func (h *CoreHandler) buildIssueTree(rdb *sql.DB, issueID string, depth, maxDept
 func (h *CoreHandler) handleIssueList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.IssueListParams
 	if req.Params != nil {
-		json.Unmarshal(req.Params, &params)
+		_ = json.Unmarshal(req.Params, &params)
 	}
 	maxLimit := params.Limit
 	if maxLimit <= 0 || maxLimit > 200 {
@@ -348,7 +348,7 @@ func (h *CoreHandler) handleDependencyList(ctx context.Context, rc proto.Request
 func (h *CoreHandler) handleCommentList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.CommentListParams
 	if req.Params != nil {
-		json.Unmarshal(req.Params, &params)
+		_ = json.Unmarshal(req.Params, &params)
 	}
 	rdb := readDB(h.db)
 	issueID, rpcErr := h.resolveIssueID(rdb, params.IssueID)
@@ -404,7 +404,7 @@ func (h *CoreHandler) handleAuditVerify(ctx context.Context, rc proto.RequestCon
 func (h *CoreHandler) handleAuditListActivities(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.AuditListActivitiesParams
 	if req.Params != nil {
-		json.Unmarshal(req.Params, &params)
+		_ = json.Unmarshal(req.Params, &params)
 	}
 	rdb := readDB(h.db)
 	issueID := params.IssueID
@@ -570,8 +570,8 @@ func (h *CoreHandler) handleUserAdd(ctx context.Context, rc proto.RequestContext
 			"capabilities": caps,
 			"enabled":      true,
 		},
-		"token_hash":   tokenHash,
-		"event_type":   "human_token_issued",
+		"token_hash": tokenHash,
+		"event_type": "human_token_issued",
 	})
 	wr := proto.NewWriteRequest(proto.MethodUserAdd, payload, rc.Actor.ID)
 	h.writer.Submit(wr)

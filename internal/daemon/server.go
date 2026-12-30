@@ -36,7 +36,6 @@ type Daemon struct {
 	readOnly      bool
 	chainStatus   string
 	connCount     int
-	schemaVersion int
 }
 
 func NewDaemon(cfgPath string) (*Daemon, error) {
@@ -67,22 +66,22 @@ func NewDaemon(cfgPath string) (*Daemon, error) {
 	}
 
 	if err := d.initDB(); err != nil {
-		pidLock.Release()
+		_ = pidLock.Release()
 		return nil, fmt.Errorf("init db: %w", err)
 	}
 
 	if err := d.verifyChain(); err != nil {
-		pidLock.Release()
+		_ = pidLock.Release()
 		return nil, fmt.Errorf("chain verify: %w", err)
 	}
 
 	if err := d.initServices(); err != nil {
-		pidLock.Release()
+		_ = pidLock.Release()
 		return nil, fmt.Errorf("init services: %w", err)
 	}
 
 	if err := d.startIPCServer(); err != nil {
-		pidLock.Release()
+		_ = pidLock.Release()
 		return nil, fmt.Errorf("start ipc: %w", err)
 	}
 
@@ -102,7 +101,7 @@ func (d *Daemon) initDB() error {
 	d.db = db
 
 	if err := runInitMigrations(db.Writer); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
@@ -215,12 +214,12 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	}
 
 	if d.db != nil {
-		d.db.Close()
+		_ = d.db.Close()
 	}
 
 	// Release PID lock last so no other daemon can start until we're fully shut down.
 	if d.pidLock != nil {
-		d.pidLock.Release()
+		_ = d.pidLock.Release()
 	}
 
 	slog.Info("daemon_stopped")
@@ -342,12 +341,6 @@ func offsiteInfoFromResult(r OffsitePushResult) *proto.OffsiteBackupInfo {
 		Error:     r.Error,
 	}
 	return info
-}
-
-func (d *Daemon) setConnCount(n int) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.connCount = n
 }
 
 func (d *Daemon) getConnCount() int {

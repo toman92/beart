@@ -22,21 +22,21 @@ import (
 // This test is NOT run on every commit — only on the nightly CI schedule.
 //
 // Implementation sketch:
-//   1. Create a temp directory
-//   2. Build the beartd binary (or use a prebuilt one)
-//   3. Start the daemon in a subprocess
-//   4. Wait for the UDS socket to appear
-//   5. Spawn N goroutines (e.g. 32) simulating agent clients doing:
-//      - issue.create (with varying titles/descriptions)
-//      - issue.get (by ID)
-//      - issue.list (with pagination)
-//      - issue.update_state (transitions)
-//      - dependency.add
-//      - search.issues
-//   6. Run mixed workload for 10 minutes
-//   7. Collect metrics: throughput, p50/p99/p999 latencies, errors
-//   8. Shut down daemon gracefully
-//   9. Assert: no panics in daemon log, no chain corruption
+//  1. Create a temp directory
+//  2. Build the beartd binary (or use a prebuilt one)
+//  3. Start the daemon in a subprocess
+//  4. Wait for the UDS socket to appear
+//  5. Spawn N goroutines (e.g. 32) simulating agent clients doing:
+//     - issue.create (with varying titles/descriptions)
+//     - issue.get (by ID)
+//     - issue.list (with pagination)
+//     - issue.update_state (transitions)
+//     - dependency.add
+//     - search.issues
+//  6. Run mixed workload for 10 minutes
+//  7. Collect metrics: throughput, p50/p99/p999 latencies, errors
+//  8. Shut down daemon gracefully
+//  9. Assert: no panics in daemon log, no chain corruption
 //  10. Report results
 func TestNightlyLoad(t *testing.T) {
 	if testing.Short() {

@@ -81,7 +81,7 @@ func (rh *ResourcesHandler) HandleRead(ctx context.Context, req *proto.Request) 
 }
 
 func (rh *ResourcesHandler) resolveURI(ctx context.Context, uri string) (*ResourceContent, error) {
-	
+
 	switch {
 	case strings.HasPrefix(uri, "beart://issue/") && strings.HasSuffix(uri, "/log"):
 		issueKey := strings.TrimPrefix(uri, "beart://issue/")

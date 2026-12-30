@@ -99,15 +99,15 @@ func (f *benchFixture) seedData(b *testing.B) {
 		id := NewUUIDv7()
 		projectIDs[i] = id
 		p := &proto.Project{
-			ID:                  id,
-			Name:                fmt.Sprintf("Project %s", key),
-			Identifier:          key,
-			Description:         fmt.Sprintf("Benchmark project %s", key),
-			AutoCompleteParent:  "review",
-			AutoReopenParent:    true,
-			Version:             1,
-			CreatedAt:           now,
-			UpdatedAt:           now,
+			ID:                 id,
+			Name:               fmt.Sprintf("Project %s", key),
+			Identifier:         key,
+			Description:        fmt.Sprintf("Benchmark project %s", key),
+			AutoCompleteParent: "review",
+			AutoReopenParent:   true,
+			Version:            1,
+			CreatedAt:          now,
+			UpdatedAt:          now,
 		}
 		if err := f.store.CreateProject(f.db.Writer, p); err != nil {
 			b.Fatalf("CreateProject %s: %v", key, err)
@@ -138,11 +138,9 @@ func (f *benchFixture) seedData(b *testing.B) {
 	states := []string{proto.StateBacklog, proto.StateTodo, proto.StateInProgress, proto.StateReview, proto.StateDone}
 	priorities := []string{proto.PriorityNone, proto.PriorityLow, proto.PriorityMedium, proto.PriorityHigh, proto.PriorityUrgent}
 
-	issueIDs := make([]string, 0, 1000)
 	for i := 0; i < 1000; i++ {
 		now := NowMS()
 		id := NewUUIDv7()
-		issueIDs = append(issueIDs, id)
 		projID := projectIDs[i%5]
 		seq, key, err := f.store.AssignSequence(f.db.Writer, projID)
 		if err != nil {

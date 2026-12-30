@@ -217,7 +217,7 @@ func dataDBPath(dataDir string) string {
 
 func loadConfig() (*Config, error) {
 	path := configFilePath()
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return nil, fmt.Errorf("open config %s: %w", path, err)
 	}
@@ -366,7 +366,7 @@ func printTable(headers []string, rows [][]string) {
 		}
 		fmt.Fprintln(w)
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 func printKV(kv map[string]string) {
@@ -378,7 +378,7 @@ func printKV(kv map[string]string) {
 func printJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	_ = enc.Encode(v)
 }
 
 func handleDaemon(args []string, jsonOut bool) {
@@ -468,7 +468,7 @@ func handleRestore(args []string, jsonOut bool) {
 	dataFile := dataDBPath(cfg.Daemon.DataDir)
 	backupFile := dataFile + ".bak"
 
-	in, err := os.Open(snapshot)
+	in, err := os.Open(snapshot) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error opening snapshot: %v\n", err)
 		os.Exit(1)
@@ -488,7 +488,7 @@ func handleRestore(args []string, jsonOut bool) {
 		fmt.Fprintf(os.Stderr, "Existing data.db moved to %s\n", backupFile)
 	}
 
-	out, err := os.OpenFile(dataFile, os.O_CREATE|os.O_WRONLY, 0600)
+	out, err := os.OpenFile(dataFile, os.O_CREATE|os.O_WRONLY, 0600) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error creating %s: %v\n", dataFile, err)
 		os.Exit(1)
@@ -903,7 +903,7 @@ func handleMigrate(args []string, jsonOut bool) {
 
 	if !*force {
 		if conn, err := net.DialTimeout("unix", cfg.Daemon.SocketPath, 2*time.Second); err == nil {
-			conn.Close()
+			_ = conn.Close()
 			fmt.Fprintln(os.Stderr, "Daemon appears to be running. Stop it first (systemctl --user stop beart-daemon) or use --force to proceed.")
 			os.Exit(1)
 		}
@@ -1936,9 +1936,9 @@ func handleInit(args []string, jsonOut bool) {
 	}
 
 	if *force {
-		os.Remove(dbPath)
-		os.Remove(dbPath + "-wal")
-		os.Remove(dbPath + "-shm")
+		_ = os.Remove(dbPath)
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
 	}
 
 	db, err := openAndMigrate(dbPath)
@@ -1972,13 +1972,13 @@ func handleInit(args []string, jsonOut bool) {
 		 VALUES (?, ?, 'user', ?, ?, 1, ?, ?)`,
 		userActorID, userName, tokenHash, string(caps), now, now,
 	); err != nil {
-		tx.Rollback()
+		_ = tx.Rollback()
 		fmt.Fprintf(os.Stderr, "error seeding user actor: %v\n", err)
 		os.Exit(1)
 	}
 
 	if err := core.CreateGenesis(tx, hmacKeyBytes, installID); err != nil {
-		tx.Rollback()
+		_ = tx.Rollback()
 		fmt.Fprintf(os.Stderr, "error creating chain genesis: %v\n", err)
 		os.Exit(1)
 	}
@@ -1988,7 +1988,7 @@ func handleInit(args []string, jsonOut bool) {
 		os.Exit(1)
 	}
 
-	db.Close()
+	_ = db.Close()
 
 	if err := writeConfig(configPath, userToken, hmacKeyHex, installID); err != nil {
 		fmt.Fprintf(os.Stderr, "error writing config: %v\n", err)
@@ -2045,14 +2045,14 @@ func openAndMigrate(dbPath string) (*sql.DB, error) {
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("pragma %q: %w", p, err)
 		}
 	}
 
 	var currentVersion int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&currentVersion); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("read user_version: %w", err)
 	}
 
@@ -2061,17 +2061,17 @@ func openAndMigrate(dbPath string) (*sql.DB, error) {
 		checksum := sha256.Sum256([]byte(migSQL))
 		tx, err := db.Begin()
 		if err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("begin migration: %w", err)
 		}
 		if _, err := tx.Exec(migSQL); err != nil {
-			tx.Rollback()
-			db.Close()
+			_ = tx.Rollback()
+			_ = db.Close()
 			return nil, fmt.Errorf("apply migration 001: %w", err)
 		}
 		if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
-			tx.Rollback()
-			db.Close()
+			_ = tx.Rollback()
+			_ = db.Close()
 			return nil, fmt.Errorf("set user_version: %w", err)
 		}
 		now := core.NowMS()
@@ -2079,12 +2079,12 @@ func openAndMigrate(dbPath string) (*sql.DB, error) {
 			"INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (1, ?, ?)",
 			now, hex.EncodeToString(checksum[:]),
 		); err != nil {
-			tx.Rollback()
-			db.Close()
+			_ = tx.Rollback()
+			_ = db.Close()
 			return nil, fmt.Errorf("record migration: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("commit migration: %w", err)
 		}
 	}
@@ -2099,7 +2099,7 @@ func installSystemdUnit() error {
 		xdgConfig = filepath.Join(home, ".config")
 	}
 	unitDir := filepath.Join(xdgConfig, "systemd", "user")
-	if err := os.MkdirAll(unitDir, 0700); err != nil {
+	if err := os.MkdirAll(unitDir, 0700); err != nil { // #nosec G703 -- path is chosen by the local operator or process config
 		return err
 	}
 
@@ -2128,10 +2128,10 @@ WantedBy=default.target
 	}
 
 	unitContent := fmt.Sprintf(unit, filepath.Dir(binPath))
-	if err := os.WriteFile(unitPath, []byte(unitContent), 0600); err != nil {
+	if err := os.WriteFile(unitPath, []byte(unitContent), 0600); err != nil { // #nosec G703 -- path is chosen by the local operator or process config
 		return err
 	}
 
-	exec.Command("systemctl", "--user", "daemon-reload").Run()
+	_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
 	return nil
 }

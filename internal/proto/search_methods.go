@@ -6,7 +6,7 @@ type SearchIssuesParams struct {
 }
 
 type SearchResult struct {
-	Issue   *Issue `json:"issue"`
-	Snippet string `json:"snippet"`
+	Issue   *Issue  `json:"issue"`
+	Snippet string  `json:"snippet"`
 	Rank    float64 `json:"rank"`
 }

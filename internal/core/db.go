@@ -8,7 +8,7 @@ import (
 )
 
 type DB struct {
-	Writer *sql.DB
+	Writer  *sql.DB
 	Readers []*sql.DB
 }
 
@@ -27,7 +27,7 @@ func OpenDB(path string, poolSize int) (*DB, error) {
 	}
 	for _, p := range pragmas {
 		if _, err := writer.Exec(p); err != nil {
-			writer.Close()
+			_ = writer.Close()
 			return nil, fmt.Errorf("writer pragma %q: %w", p, err)
 		}
 	}
@@ -36,27 +36,27 @@ func OpenDB(path string, poolSize int) (*DB, error) {
 	for i := 0; i < poolSize; i++ {
 		r, err := sql.Open("sqlite", path)
 		if err != nil {
-			writer.Close()
+			_ = writer.Close()
 			for j := 0; j < i; j++ {
-				readers[j].Close()
+				_ = readers[j].Close()
 			}
 			return nil, fmt.Errorf("open reader %d: %w", i, err)
 		}
 		for _, p := range pragmas {
 			if _, err := r.Exec(p); err != nil {
-				r.Close()
-				writer.Close()
+				_ = r.Close()
+				_ = writer.Close()
 				for j := 0; j < i; j++ {
-					readers[j].Close()
+					_ = readers[j].Close()
 				}
 				return nil, fmt.Errorf("reader %d pragma %q: %w", i, p, err)
 			}
 		}
 		if _, err := r.Exec("PRAGMA query_only=ON"); err != nil {
-			r.Close()
-			writer.Close()
+			_ = r.Close()
+			_ = writer.Close()
 			for j := 0; j < i; j++ {
-				readers[j].Close()
+				_ = readers[j].Close()
 			}
 			return nil, fmt.Errorf("reader %d query_only: %w", i, err)
 		}
@@ -68,7 +68,7 @@ func OpenDB(path string, poolSize int) (*DB, error) {
 
 func (d *DB) Close() error {
 	for _, r := range d.Readers {
-		r.Close()
+		_ = r.Close()
 	}
 	return d.Writer.Close()
 }

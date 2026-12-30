@@ -119,12 +119,12 @@ func handleUpgrade(args []string, jsonOut bool) {
 
 func printUpgradePlan(jsonOut bool, srcDir, destDir string, tui, restartMCP, skipDaemon bool) {
 	plan := map[string]any{
-		"dry_run":      true,
-		"from":         srcDir,
-		"to":           destDir,
-		"binaries":     upgradeBinaries,
-		"tui":          tui,
-		"restart_mcp":  restartMCP,
+		"dry_run":        true,
+		"from":           srcDir,
+		"to":             destDir,
+		"binaries":       upgradeBinaries,
+		"tui":            tui,
+		"restart_mcp":    restartMCP,
 		"restart_daemon": !skipDaemon,
 	}
 	if jsonOut {

@@ -139,8 +139,7 @@ pub fn render_activity_view(frame: &mut Frame, area: ratatui::layout::Rect, app:
         })
         .collect();
 
-    app.activity_list_state
-        .select(Some(app.activity_selected));
+    app.activity_list_state.select(Some(app.activity_selected));
     let list = List::new(list_items).block(block);
     frame.render_stateful_widget(list, area, &mut app.activity_list_state);
 }

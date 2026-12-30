@@ -244,7 +244,7 @@ func ResolveSocketPath(socketPath string) string {
 func LoadConfig(path string) (*Config, error) {
 	cfg := DefaultConfig()
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &cfg, nil

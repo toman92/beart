@@ -35,7 +35,7 @@ func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limi
 	if _, statErr := os.Stat(socketPath); statErr == nil {
 		probeConn, dialErr := net.DialTimeout("unix", socketPath, 500*time.Millisecond)
 		if dialErr == nil {
-			probeConn.Close()
+			_ = probeConn.Close()
 			return nil, fmt.Errorf(
 				"another process is already listening on %s; "+
 					"refusing to start a second daemon", socketPath,
@@ -51,7 +51,7 @@ func NewServer(socketPath string, handler proto.Handler, tv TokenValidator, limi
 		return nil, err
 	}
 	if err := os.Chmod(socketPath, 0600); err != nil {
-		listener.Close()
+		_ = listener.Close()
 		return nil, err
 	}
 
@@ -93,7 +93,7 @@ func (s *Server) Serve() error {
 		s.mu.Lock()
 		if len(s.conns) >= s.limits.MaxConnections {
 			s.mu.Unlock()
-			rawConn.Close()
+			_ = rawConn.Close()
 			continue
 		}
 		conn := newConnection(s, rawConn)
@@ -117,7 +117,7 @@ func (s *Server) removeConn(conn *connection) {
 
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.cancel()
-	s.listener.Close()
+	_ = s.listener.Close()
 
 	done := make(chan struct{})
 	go func() {
