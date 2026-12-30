@@ -23,35 +23,74 @@ fn main() -> Result<()> {
     log::init();
     log::info("starting beart-tui");
 
-    let token = std::env::var("BEART_TOKEN").unwrap_or_else(|_| {
-        let config_path = dirs_config_toml();
-        if let Ok(content) = std::fs::read_to_string(&config_path) {
-            if let Some(t) = extract_user_token(&content) {
-                return t;
-            }
-        }
-        eprintln!(
-            "BEART_TOKEN not set and no user_token found in {}",
-            config_path
-        );
-        std::process::exit(1);
+    let remote_env = std::env::var("BEART_REMOTE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let token = if remote_env.is_some() {
+        std::env::var("BEART_AGENT_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("BEART_TOKEN")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| {
+                let config_path = dirs_config_toml();
+                std::fs::read_to_string(&config_path)
+                    .ok()
+                    .and_then(|c| extract_user_token(&c))
+            })
+            .unwrap_or_else(|| {
+                eprintln!(
+                    "BEART_REMOTE is set, but no BEART_AGENT_TOKEN, BEART_TOKEN, or user_token in {} was found",
+                    dirs_config_toml()
+                );
+                std::process::exit(1);
+            })
+    } else {
+        std::env::var("BEART_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("BEART_AGENT_TOKEN")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| {
+                let config_path = dirs_config_toml();
+                std::fs::read_to_string(&config_path)
+                    .ok()
+                    .and_then(|c| extract_user_token(&c))
+            })
+            .unwrap_or_else(|| {
+                eprintln!(
+                    "BEART_TOKEN not set and no user_token found in {}",
+                    dirs_config_toml()
+                );
+                std::process::exit(1);
+            })
+    };
+
+    let target = remote_env.unwrap_or_else(|| {
+        std::env::var("BEART_SOCKET_PATH").unwrap_or_else(|_| {
+            let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| {
+                let uid = std::fs::read_to_string("/proc/self/loginuid")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .map(|u| format!("/run/user/{}", u))
+                    .unwrap_or_else(|| "/run/user/1000".to_string());
+                uid
+            });
+            format!("{}/local-tracker/core.sock", runtime_dir)
+        })
     });
 
-    let socket_path = std::env::var("BEART_SOCKET_PATH").unwrap_or_else(|_| {
-        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| {
-            let uid = std::fs::read_to_string("/proc/self/loginuid")
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok())
-                .map(|u| format!("/run/user/{}", u))
-                .unwrap_or_else(|| "/run/user/1000".to_string());
-            uid
-        });
-        format!("{}/local-tracker/core.sock", runtime_dir)
-    });
-
-    log::info(format!("connecting to {socket_path}"));
-    let beart_client = client::connect(&socket_path, &token)
-        .with_context(|| format!("connect to daemon at {}", socket_path))?;
+    log::info(format!("connecting to {target}"));
+    let beart_client = client::connect(&target, &token)
+        .with_context(|| format!("connect to daemon at {}", target))?;
     log::info(format!(
         "connected actor={} protocol={}",
         beart_client.actor.id, beart_client.protocol_version
@@ -68,7 +107,7 @@ fn main() -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout())).context("create terminal")?;
     terminal.clear().context("clear terminal")?;
 
-    let mut app = App::new(beart_client, socket_path, token);
+    let mut app = App::new(beart_client, target, token);
     app.refresh();
 
     let mut last_tick = Instant::now();
