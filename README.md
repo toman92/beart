@@ -87,6 +87,7 @@ Paste the printed JSON into your MCP host (Cursor, Claude Desktop, etc.). On one
 | Connect a **new** laptop to an existing server | [docs/connect-remote.md](docs/connect-remote.md) |
 | Move personal data onto a server | [docs/migrate.md](docs/migrate.md) |
 | Contribute / build from source | [CONTRIBUTING.md](CONTRIBUTING.md) · [docs/development.md](docs/development.md) |
+| Use Beart from an AI agent (MCP or CLI) | [skills/beart/SKILL.md](skills/beart/SKILL.md) |
 | Full docs map | [docs/README.md](docs/README.md) |
 
 ## Components

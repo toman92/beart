@@ -12,6 +12,7 @@ Start here. This map is short on purpose.
 | Shared server on a **Raspberry Pi** (home) | [self-host-raspberry-pi.md](self-host-raspberry-pi.md) |
 | **New laptop** joining a server that already exists | [connect-remote.md](connect-remote.md) |
 | Move **existing personal data** onto a server | [migrate.md](migrate.md) |
+| Let an AI agent use Beart well | [../skills/beart/SKILL.md](../skills/beart/SKILL.md) |
 
 Product overview and quick start: [../README.md](../README.md).
 
