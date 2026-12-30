@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/core"
@@ -1213,23 +1215,195 @@ func handleIssueGet(args []string, jsonOut bool) {
 	})
 }
 
-func handleIssueUpdate(args []string, jsonOut bool) {
+const issueUpdateUsage = `usage: beart issue update <id> [--title=...] [--priority=urgent|high|medium|low|none] [--expected-version=N]
+                          [--description=... | --description-stdin | --clear-description]
+       beart issue update <id> --state=...`
+
+// issueUpdateOpts holds parsed `issue update` flags. Pointer fields are nil
+// when the flag was omitted, so an explicit empty value stays distinguishable.
+type issueUpdateOpts struct {
+	ID               string
+	Title            *string
+	State            *string
+	Priority         *string
+	Description      *string // --description, or "" for --clear-description
+	DescriptionStdin bool
+	ExpectedVersion  int // 0 when omitted
+}
+
+// parseIssueUpdateArgs parses and validates `issue update` arguments. It does
+// no I/O; every error it returns is a usage error.
+func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
+	var opts issueUpdateOpts
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: beart issue update <id> [--title ...] [--state ...] [--priority ...]")
-		os.Exit(2)
+		return opts, errors.New("missing issue id")
 	}
-	id := args[0]
+	opts.ID = args[0]
+
 	fs := flag.NewFlagSet("issue update", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // the caller reports errors
 	title := fs.String("title", "", "new title")
 	state := fs.String("state", "", "new state")
 	priority := fs.String("priority", "", "new priority")
+	description := fs.String("description", "", "new description (empty clears)")
+	descriptionStdin := fs.Bool("description-stdin", false, "read description from stdin")
+	clearDescription := fs.Bool("clear-description", false, "clear the description")
+	expectedVersion := fs.Int("expected-version", 0, "fail unless the issue is at this version")
 	if err := fs.Parse(args[1:]); err != nil {
-		os.Exit(2)
+		return opts, err
+	}
+	// flag stops at the first positional, which would silently drop later flags.
+	if fs.NArg() > 0 {
+		return opts, fmt.Errorf("unexpected argument %q (quote values containing spaces)", fs.Arg(0))
 	}
 
-	if *state != "" && (*title != "" || *priority != "") {
-		fmt.Fprintln(os.Stderr, "error: --state cannot be combined with --title or --priority. Use 'beart issue state <id> <state>' for state changes.")
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// --flag=false is the same as omitting a boolean flag.
+	set["description-stdin"] = *descriptionStdin
+	set["clear-description"] = *clearDescription
+
+	if set["state"] {
+		conflict := ""
+		if set["title"] || set["priority"] {
+			conflict = "--title or --priority"
+		} else {
+			for _, name := range []string{"description", "description-stdin", "clear-description", "expected-version"} {
+				if set[name] {
+					conflict = "--" + name
+					break
+				}
+			}
+		}
+		if conflict != "" {
+			//lint:ignore ST1005 user-facing message kept verbatim
+			return opts, fmt.Errorf("--state cannot be combined with %s. Use 'beart issue state <id> <state>' for state changes.", conflict)
+		}
+		if *state == "" {
+			return opts, errors.New("state cannot be empty")
+		}
+		opts.State = state
+		return opts, nil
+	}
+
+	descriptionFlags := 0
+	for _, name := range []string{"description", "description-stdin", "clear-description"} {
+		if set[name] {
+			descriptionFlags++
+		}
+	}
+	if descriptionFlags > 1 {
+		return opts, errors.New("--description, --description-stdin and --clear-description are mutually exclusive")
+	}
+	if set["expected-version"] {
+		if *expectedVersion < 1 {
+			return opts, errors.New("--expected-version must be >= 1")
+		}
+		opts.ExpectedVersion = *expectedVersion
+	}
+	if set["title"] {
+		if *title == "" {
+			return opts, errors.New("title cannot be empty")
+		}
+		opts.Title = title
+	}
+	if set["priority"] {
+		switch *priority {
+		case proto.PriorityUrgent, proto.PriorityHigh, proto.PriorityMedium, proto.PriorityLow, proto.PriorityNone:
+			opts.Priority = priority
+		default:
+			return opts, fmt.Errorf("invalid priority %q (valid: urgent, high, medium, low, none)", *priority)
+		}
+	}
+	switch {
+	case set["description"]:
+		opts.Description = description
+	case set["clear-description"]:
+		empty := ""
+		opts.Description = &empty
+	case set["description-stdin"]:
+		opts.DescriptionStdin = true
+	}
+
+	if descriptionFlags == 0 && !set["title"] && !set["priority"] {
+		return opts, errors.New("no fields to update")
+	}
+	return opts, nil
+}
+
+// buildIssueUpdateParams converts parsed options to RPC params, reading the
+// description from stdin only when --description-stdin was given.
+func buildIssueUpdateParams(opts issueUpdateOpts, stdin io.Reader) (proto.IssueUpdateParams, error) {
+	params := proto.IssueUpdateParams{
+		IssueID:         opts.ID,
+		Title:           opts.Title,
+		Description:     opts.Description,
+		Priority:        opts.Priority,
+		ExpectedVersion: opts.ExpectedVersion,
+	}
+	if opts.DescriptionStdin {
+		data, err := io.ReadAll(stdin)
+		if err != nil {
+			return params, fmt.Errorf("read description from stdin: %w", err)
+		}
+		text := string(data)
+		if trimmed, ok := strings.CutSuffix(text, "\n"); ok {
+			text = strings.TrimSuffix(trimmed, "\r")
+		}
+		params.Description = &text
+	}
+	// JSON encoding would silently replace invalid bytes with U+FFFD.
+	if params.Description != nil && !utf8.ValidString(*params.Description) {
+		return params, errors.New("description is not valid UTF-8")
+	}
+	return params, nil
+}
+
+// formatIssueUpdateError renders an RPC failure without the "error: " prefix.
+// client.Call converts *proto.RPCError to *client.ClientError; accept both.
+func formatIssueUpdateError(err error) string {
+	var code int
+	var data any
+	var clientErr *client.ClientError
+	var rpcErr *proto.RPCError
+	switch {
+	case errors.As(err, &clientErr):
+		code, data = clientErr.Code, clientErr.Data
+	case errors.As(err, &rpcErr):
+		code, data = rpcErr.Code, rpcErr.Data
+	}
+	if code != proto.CodeConflict {
+		return fmt.Sprintf("%v", err)
+	}
+	const msg = "E_CONFLICT: version conflict"
+	if m, ok := data.(map[string]any); ok {
+		switch v := m["current_version"].(type) {
+		case int:
+			return fmt.Sprintf("%s (current_version=%d)", msg, v)
+		case float64: // decoded from JSON
+			return fmt.Sprintf("%s (current_version=%.0f)", msg, v)
+		}
+	}
+	return msg
+}
+
+func handleIssueUpdate(args []string, jsonOut bool) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, issueUpdateUsage)
 		os.Exit(2)
+	}
+	opts, err := parseIssueUpdateArgs(args)
+	if err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		fmt.Fprintln(os.Stderr, issueUpdateUsage)
+		os.Exit(2)
+	}
+	params, err := buildIssueUpdateParams(opts, os.Stdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 
 	c, err := connectDaemon()
@@ -1239,31 +1413,23 @@ func handleIssueUpdate(args []string, jsonOut bool) {
 	}
 	defer c.Close()
 
-	if *state != "" {
+	if opts.State != nil {
 		var stateResult proto.IssueUpdateStateResult
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := c.Call(ctx, proto.MethodIssueUpdateState, proto.IssueUpdateStateParams{
-			IssueID: id,
-			State:   *state,
+			IssueID: opts.ID,
+			State:   *opts.State,
 		}, &stateResult); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "error: %s\n", formatIssueUpdateError(err))
 			os.Exit(1)
 		}
 		if jsonOut {
 			printJSON(stateResult)
 			return
 		}
-		fmt.Printf("Issue %s state updated to %s (v%d)\n", id, stateResult.State, stateResult.Version)
+		fmt.Printf("Issue %s state updated to %s (v%d)\n", opts.ID, stateResult.State, stateResult.Version)
 		return
-	}
-
-	params := proto.IssueUpdateParams{IssueID: id}
-	if *title != "" {
-		params.Title = title
-	}
-	if *priority != "" {
-		params.Priority = priority
 	}
 
 	var result json.RawMessage
@@ -1271,7 +1437,7 @@ func handleIssueUpdate(args []string, jsonOut bool) {
 	defer cancel()
 
 	if err := c.Call(ctx, proto.MethodIssueUpdate, params, &result); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: %s\n", formatIssueUpdateError(err))
 		os.Exit(1)
 	}
 
@@ -1279,7 +1445,7 @@ func handleIssueUpdate(args []string, jsonOut bool) {
 		printJSON(result)
 		return
 	}
-	fmt.Printf("Issue %s updated.\n", id)
+	fmt.Printf("Issue %s updated.\n", opts.ID)
 }
 
 func handleIssueState(args []string, jsonOut bool) {
