@@ -223,6 +223,15 @@ func (s *Store) UpdateIssue(q Querier, id string, updates map[string]interface{}
 			return cur, proto.ErrConflict(cur)
 		}
 	}
+	if len(updates) == 0 {
+		// Nothing to change: no-op, no version bump. An empty map would build
+		// "SET , version = ..." (BRT-128).
+		var cur int
+		if err := q.QueryRow("SELECT version FROM issues WHERE id = ?", id).Scan(&cur); err != nil {
+			return 0, err
+		}
+		return cur, nil
+	}
 	set := ""
 	args := []interface{}{}
 	for k, v := range updates {
