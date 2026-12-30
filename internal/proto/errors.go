@@ -73,7 +73,7 @@ func ErrCycleDetected(blockingID, blockedID string) *RPCError {
 func ErrBlockerPending(blockingIDs, blockingKeys []string) *RPCError {
 	return NewError(CodeBlockerPending, "blockers not done", map[string]any{
 		"blocking_issue_ids": blockingIDs,
-		"blocking_keys":     blockingKeys,
+		"blocking_keys":      blockingKeys,
 	})
 }
 

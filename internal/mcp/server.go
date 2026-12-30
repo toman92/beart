@@ -271,7 +271,7 @@ func (s *Server) connect() error {
 	s.clientMu.Unlock()
 
 	if old != nil {
-		old.Close()
+		_ = old.Close()
 		s.transport.Log("reconnected to daemon at %s", s.socketPath)
 	} else {
 		s.transport.Log("connected to daemon at %s", s.socketPath)
@@ -417,7 +417,7 @@ func (s *Server) Close() {
 	s.stopKeepalive()
 	s.clientMu.Lock()
 	if s.client != nil {
-		s.client.Close()
+		_ = s.client.Close()
 		s.client = nil
 	}
 	s.clientMu.Unlock()

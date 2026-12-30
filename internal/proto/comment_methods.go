@@ -8,10 +8,10 @@ type CommentAddParams struct {
 }
 
 type CommentUpdateParams struct {
-	CommentID        string `json:"comment_id"`
-	Body             string `json:"body"`
-	ExpectedVersion  int    `json:"expected_version,omitempty"`
-	IdempotencyKey   string `json:"idempotency_key,omitempty"`
+	CommentID       string `json:"comment_id"`
+	Body            string `json:"body"`
+	ExpectedVersion int    `json:"expected_version,omitempty"`
+	IdempotencyKey  string `json:"idempotency_key,omitempty"`
 }
 
 type CommentDeleteParams struct {

@@ -71,7 +71,6 @@ func TestListIssuesStateImportancePagination(t *testing.T) {
 	projID := newTestProject(t, db.Writer, store, "TST")
 
 	base := "2026-06-01T10:00:00.000Z"
-	ids := make([]string, 0, 6)
 	for i, state := range []string{
 		proto.StateReview,
 		proto.StateInProgress,
@@ -80,9 +79,8 @@ func TestListIssuesStateImportancePagination(t *testing.T) {
 		proto.StateDone,
 		proto.StateDone,
 	} {
-		id := createTestIssueWithState(t, db.Writer, store, projID,
+		createTestIssueWithState(t, db.Writer, store, projID,
 			fmt.Sprintf("TST-%d", i+1), fmt.Sprintf("issue %d", i+1), state, base)
-		ids = append(ids, id)
 	}
 
 	page1, err := store.ListIssues(db.Writer, 3, "", "state_importance", "asc", proto.Filter{})

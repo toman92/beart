@@ -172,7 +172,7 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 		} else if cl, err := doctorDialWithToken(socketPath, remote, agentToken); err != nil {
 			checks = append(checks, doctorCheck{Name: "agent token", OK: false, Detail: err.Error()})
 		} else {
-			cl.Close()
+			_ = cl.Close()
 			checks = append(checks, doctorCheck{Name: "agent token", OK: true, Detail: "authenticated"})
 		}
 	}
@@ -200,7 +200,8 @@ func runDoctorChecks(agentToken string) []doctorCheck {
 
 	// Warn if beart-mcp is a shell script (Antigravity-style wrapper hack).
 	if info, err := os.Stat(mcpPath); err == nil && !info.IsDir() && info.Size() < 512 {
-		if b, err := os.ReadFile(mcpPath); err == nil && len(b) > 0 && b[0] == '#' {
+		b, readErr := os.ReadFile(mcpPath) // #nosec G304 -- path is chosen by the local operator or process config
+		if readErr == nil && len(b) > 0 && b[0] == '#' {
 			checks = append(checks, doctorCheck{
 				Name:   "beart-mcp install",
 				OK:     false,
@@ -378,11 +379,11 @@ func doctorPromotedMarkerCheck(dataDir string, connectedMode bool) doctorCheck {
 
 // syncMarkers are best-effort hints that a folder sync tool is targeting the data dir.
 var syncMarkers = []string{
-	".stfolder",    // Syncthing
-	".stversions",  // Syncthing versioning
-	".dropbox",     // Dropbox
+	".stfolder",   // Syncthing
+	".stversions", // Syncthing versioning
+	".dropbox",    // Dropbox
 	".dropbox.cache",
-	".sync",        // generic / Resilio-style
+	".sync", // generic / Resilio-style
 	".csync_journal.db",
 }
 
@@ -456,6 +457,6 @@ func socketDialOK(socketPath string) bool {
 	if err != nil {
 		return false
 	}
-	conn.Close()
+	_ = conn.Close()
 	return true
 }

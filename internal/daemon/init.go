@@ -51,20 +51,20 @@ func BuildConfigTOML(cfg Config, secrets *FirstRunSecrets) ([]byte, error) {
 
 	raw := map[string]any{
 		"daemon": map[string]any{
-			"socket_path":      cfg.Daemon.SocketPath,
-			"data_dir":         cfg.Daemon.DataDir,
-			"idle_timeout":     cfg.Daemon.IdleTimeout.String(),
-			"max_connections":  cfg.Daemon.MaxConnections,
-			"request_timeout":  cfg.Daemon.RequestTimeout.String(),
+			"socket_path":     cfg.Daemon.SocketPath,
+			"data_dir":        cfg.Daemon.DataDir,
+			"idle_timeout":    cfg.Daemon.IdleTimeout.String(),
+			"max_connections": cfg.Daemon.MaxConnections,
+			"request_timeout": cfg.Daemon.RequestTimeout.String(),
 		},
 		"limits": map[string]any{
-			"frame_max":          formatSize(cfg.Limits.FrameMax.Bytes),
-			"body_max":           formatSize(cfg.Limits.BodyMax.Bytes),
-			"title_max":          cfg.Limits.TitleMax,
-			"max_nesting_depth":  cfg.Limits.MaxNestingDepth,
+			"frame_max":         formatSize(cfg.Limits.FrameMax.Bytes),
+			"body_max":          formatSize(cfg.Limits.BodyMax.Bytes),
+			"title_max":         cfg.Limits.TitleMax,
+			"max_nesting_depth": cfg.Limits.MaxNestingDepth,
 		},
 		"rate_limit": map[string]any{
-			"enabled":                cfg.RateLimit.Enabled,
+			"enabled":                  cfg.RateLimit.Enabled,
 			"per_actor_writes_per_min": cfg.RateLimit.PerActorWritesPerMin,
 		},
 		"backup": map[string]any{
@@ -143,9 +143,9 @@ func FirstRun(cfgPath, dataDir string, force bool, installSystemd bool) error {
 
 	dbPath := filepath.Join(dataDir, "data.db")
 	if force {
-		os.Remove(dbPath)
-		os.Remove(dbPath + "-wal")
-		os.Remove(dbPath + "-shm")
+		_ = os.Remove(dbPath)
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
 	}
 	db, err := core.OpenDB(dbPath, 2)
 	if err != nil {
@@ -203,7 +203,7 @@ func FirstRun(cfgPath, dataDir string, force bool, installSystemd bool) error {
 
 func installSystemdUnit() error {
 	unitDir := filepath.Join(os.Getenv("HOME"), ".config", "systemd", "user")
-	if err := os.MkdirAll(unitDir, 0700); err != nil {
+	if err := os.MkdirAll(unitDir, 0700); err != nil { // #nosec G703 -- path is chosen by the local operator or process config
 		return fmt.Errorf("create systemd user dir: %w", err)
 	}
 
@@ -244,7 +244,7 @@ WantedBy=default.target
 `
 
 	servicePath := filepath.Join(unitDir, "beart-daemon.service")
-	if err := os.WriteFile(servicePath, []byte(serviceContent), 0600); err != nil {
+	if err := os.WriteFile(servicePath, []byte(serviceContent), 0600); err != nil { // #nosec G703 -- path is chosen by the local operator or process config
 		return fmt.Errorf("write service file: %w", err)
 	}
 
@@ -257,7 +257,7 @@ func LoadConfigWithSecrets(cfgPath string) (*Config, *FirstRunSecrets, error) {
 		return nil, nil, err
 	}
 
-	data, err := os.ReadFile(cfgPath)
+	data, err := os.ReadFile(cfgPath) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return nil, nil, fmt.Errorf("read config for secrets: %w", err)
 	}
@@ -498,11 +498,11 @@ func runInitMigrations(db *sql.DB) error {
 		}
 
 		if _, err := tx.Exec(m.SQL); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("apply migration %d: %w", m.Version, err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.Version)); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("set user_version %d: %w", m.Version, err)
 		}
 
@@ -511,7 +511,7 @@ func runInitMigrations(db *sql.DB) error {
 			`INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?, ?, ?)`,
 			m.Version, now, checksumHex,
 		); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("insert schema_migrations %d: %w", m.Version, err)
 		}
 

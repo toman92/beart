@@ -52,8 +52,8 @@ impl std::fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 pub fn connect(socket_path: &str, token: &str) -> Result<Client> {
-    let stream = UnixStream::connect(socket_path)
-        .with_context(|| format!("connect to {}", socket_path))?;
+    let stream =
+        UnixStream::connect(socket_path).with_context(|| format!("connect to {}", socket_path))?;
     stream.set_read_timeout(Some(Duration::from_secs(300)))?;
     let reader = stream.try_clone().context("clone stream for reader")?;
     let write_stream = Arc::new(Mutex::new(stream));
@@ -69,12 +69,8 @@ pub fn connect(socket_path: &str, token: &str) -> Result<Client> {
         read_loop(read_stream, &pending_clone, &notif_tx_clone);
     });
 
-    let (actor, protocol_version, server_info) = handshake(
-        &write_stream,
-        &pending,
-        &notif_tx,
-        token,
-    )?;
+    let (actor, protocol_version, server_info) =
+        handshake(&write_stream, &pending, &notif_tx, token)?;
 
     Ok(Client {
         write_stream,
@@ -266,11 +262,7 @@ fn read_loop(
 
         if id_present {
             if let Ok(resp) = serde_json::from_slice::<proto::Response>(&raw) {
-                let id_str = resp
-                    .id
-                    .as_ref()
-                    .map(|v| v.to_string())
-                    .unwrap_or_default();
+                let id_str = resp.id.as_ref().map(|v| v.to_string()).unwrap_or_default();
                 let mut p = pending.lock().unwrap();
                 if let Some(tx) = p.remove(&id_str) {
                     let _ = tx.send(ResponseEnvelope { response: resp });

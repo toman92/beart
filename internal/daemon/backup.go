@@ -148,15 +148,15 @@ func (bm *BackupManager) createVerifiedBackup() (string, error) {
 	if err != nil {
 		bm.lastAt = ts
 		bm.lastOK = false
-		os.Remove(backupPath)
+		_ = os.Remove(backupPath)
 		LogBackupResult(false, backupPath, 0, err.Error())
 		return "", fmt.Errorf("open backup for verify: %w", err)
 	}
 
 	var integrityCheck string
 	if err := backupDB.QueryRow("PRAGMA integrity_check").Scan(&integrityCheck); err != nil || integrityCheck != "ok" {
-		backupDB.Close()
-		os.Remove(backupPath)
+		_ = backupDB.Close()
+		_ = os.Remove(backupPath)
 		bm.lastAt = ts
 		bm.lastOK = false
 		LogBackupResult(false, backupPath, 0, "integrity check failed: "+integrityCheck)
@@ -166,8 +166,8 @@ func (bm *BackupManager) createVerifiedBackup() (string, error) {
 	if len(bm.hmacKey) > 0 {
 		vr, err := core.VerifyChain(backupDB, bm.hmacKey)
 		if err != nil || vr == nil || !vr.Ok {
-			backupDB.Close()
-			os.Remove(backupPath)
+			_ = backupDB.Close()
+			_ = os.Remove(backupPath)
 			bm.lastAt = ts
 			bm.lastOK = false
 			msg := "audit chain verify failed"
@@ -180,7 +180,7 @@ func (bm *BackupManager) createVerifiedBackup() (string, error) {
 			return "", fmt.Errorf("backup chain verify failed: %s", msg)
 		}
 	}
-	backupDB.Close()
+	_ = backupDB.Close()
 
 	if err := bm.pruneOldBackups(backupDir); err != nil {
 		slog.Warn("backup_prune_failed", "error", err.Error())
@@ -205,7 +205,7 @@ func (bm *BackupManager) runOffsiteAfterBackup(ctx context.Context, backupPath s
 			return res
 		}
 		vr, err := core.VerifyChain(backupDB, bm.hmacKey)
-		backupDB.Close()
+		_ = backupDB.Close()
 		if err != nil || vr == nil || !vr.Ok {
 			msg := "pre-offsite chain verify failed"
 			if err != nil {
@@ -223,7 +223,7 @@ func (bm *BackupManager) runOffsiteAfterBackup(ctx context.Context, backupPath s
 }
 
 func (bm *BackupManager) createBackup(path string) error {
-	query := fmt.Sprintf("VACUUM INTO '%s'", strings.ReplaceAll(path, "'", "''"))
+	query := fmt.Sprintf("VACUUM INTO '%s'", strings.ReplaceAll(path, "'", "''")) // #nosec G201 -- SQLite VACUUM INTO cannot bind a filename; quotes are escaped
 	_, err := bm.db.Exec(query)
 	return err
 }

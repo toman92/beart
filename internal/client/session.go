@@ -11,7 +11,7 @@ import (
 type SessionState int
 
 const (
-	SessionNew    SessionState = iota
+	SessionNew SessionState = iota
 	SessionReady
 	SessionClosed
 )
@@ -85,10 +85,6 @@ func handshake(ctx context.Context, c *conn, token string, protocolVersion int) 
 
 	if err := c.WriteFrame(reqRaw); err != nil {
 		return nil, fmt.Errorf("write hello frame: %w", err)
-	}
-
-	type helloResponse struct {
-		proto.Response
 	}
 
 	respRaw, err := c.ReadFrameContext(ctx)

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -86,6 +85,15 @@ func computeHMAC(key []byte, prevHash, canonical string) string {
 	mac.Write([]byte(prevHash))
 	mac.Write([]byte(canonical))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func hmacHexEqual(expected, actual string) bool {
+	left, err1 := hex.DecodeString(expected)
+	right, err2 := hex.DecodeString(actual)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return hmac.Equal(left, right)
 }
 
 func getChainHead(tx *sql.Tx) (*ChainHead, error) {
@@ -257,7 +265,7 @@ func VerifyChain(db *sql.DB, hmacKey []byte) (*VerifyResult, error) {
 				return nil, err
 			}
 			expected := computeHMAC(hmacKey, "", canon)
-			if expected != a.CurrentHash {
+			if !hmacHexEqual(expected, a.CurrentHash) {
 				result.Ok = false
 				result.BrokenCount++
 				if result.FirstBrokenActivityID == nil {
@@ -290,7 +298,7 @@ func VerifyChain(db *sql.DB, hmacKey []byte) (*VerifyResult, error) {
 				return nil, err
 			}
 			expected := computeHMAC(hmacKey, prevHash, canon)
-			if expected != a.CurrentHash {
+			if !hmacHexEqual(expected, a.CurrentHash) {
 				result.Ok = false
 				result.BrokenCount++
 				if result.FirstBrokenActivityID == nil {
@@ -319,13 +327,9 @@ func VerifyChain(db *sql.DB, hmacKey []byte) (*VerifyResult, error) {
 		return nil, fmt.Errorf("read chain_meta last_hash: %w", err)
 	}
 
-	if prevHash != metaLastHash {
+	if !hmacHexEqual(prevHash, metaLastHash) {
 		result.Ok = false
 	}
 
 	return result, nil
-}
-
-func marshalActivityJSON(a *proto.Activity) ([]byte, error) {
-	return json.Marshal(a)
 }

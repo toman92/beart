@@ -14,6 +14,22 @@ import (
 	"github.com/toman92/beart/internal/proto"
 )
 
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "beart-daemon-test-*")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("HOME", dir)
+	_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	_ = os.Setenv("XDG_DATA_HOME", filepath.Join(dir, ".local", "share"))
+	runtimeDir := filepath.Join(dir, "run")
+	_ = os.MkdirAll(runtimeDir, 0o700)
+	_ = os.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
 	if cfg.Daemon.MaxConnections != 64 {
@@ -163,12 +179,12 @@ func TestValidateConfigErrors(t *testing.T) {
 			errMsg: "backup.keep",
 		},
 		{
-			name: "offsite restic missing repository",
+			name:   "offsite restic missing repository",
 			config: `[offsite]` + "\n" + `enabled = true` + "\n" + `backend = "restic"` + "\n" + `password_file = "/tmp/pw"`,
 			errMsg: "offsite.repository",
 		},
 		{
-			name: "offsite rclone without assume_encrypted",
+			name:   "offsite rclone without assume_encrypted",
 			config: `[offsite]` + "\n" + `enabled = true` + "\n" + `backend = "rclone"` + "\n" + `remote_path = "crypt:bucket/beart"`,
 			errMsg: "offsite.assume_encrypted",
 		},

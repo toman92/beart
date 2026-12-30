@@ -515,7 +515,7 @@ func TestProjectCreate_SeedsDefaultLabels(t *testing.T) {
 	listRaw, rpcErr := handler.Handle(context.Background(), rc, proto.Request{
 		Method: proto.MethodLabelList,
 		Params: mustJSON(proto.LabelListParams{
-			ProjectID: project.ID,
+			ProjectID:   project.ID,
 			PageRequest: proto.PageRequest{Limit: 50},
 		}),
 	})
@@ -567,7 +567,7 @@ func TestProjectCreate_SkipSeedLabels(t *testing.T) {
 	listRaw, rpcErr := handler.Handle(context.Background(), rc, proto.Request{
 		Method: proto.MethodLabelList,
 		Params: mustJSON(proto.LabelListParams{
-			ProjectID: project.ID,
+			ProjectID:   project.ID,
 			PageRequest: proto.PageRequest{Limit: 50},
 		}),
 	})

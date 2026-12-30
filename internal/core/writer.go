@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/toman92/beart/internal/proto"
 )
@@ -91,7 +90,7 @@ func extractIdempotencyKey(params json.RawMessage) string {
 	var p struct {
 		IdempotencyKey string `json:"idempotency_key"`
 	}
-	json.Unmarshal(params, &p)
+	_ = json.Unmarshal(params, &p)
 	return p.IdempotencyKey
 }
 
@@ -168,25 +167,6 @@ func toRPC(err error) *proto.RPCError {
 		return rpcErr
 	}
 	return proto.ErrInternal(err.Error())
-}
-
-func (w *Writer) validateIssueLabels(tx *sql.Tx, projectID string, labelIDs []string) *proto.RPCError {
-	for _, lid := range labelIDs {
-		if lid == "" {
-			return proto.ErrValidation("labels", "empty label id")
-		}
-		label, err := w.store.GetLabel(tx, lid)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return proto.ErrValidation("labels", fmt.Sprintf("unknown label id %q", lid))
-			}
-			return proto.ErrInternal(err.Error())
-		}
-		if label.ProjectID != projectID {
-			return proto.ErrValidation("labels", fmt.Sprintf("label %q does not belong to project", lid))
-		}
-	}
-	return nil
 }
 
 func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {

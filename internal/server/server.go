@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/toman92/beart/internal/core"
@@ -38,7 +37,6 @@ type Config struct {
 
 // Server is the sole-writer TLS process for Option G connected mode.
 type Server struct {
-	mu       sync.Mutex
 	cfg      Config
 	db       *core.DB
 	store    *core.Store
@@ -113,7 +111,7 @@ func newServer(cfg Config, forTest bool) (*Server, BootstrapTokens, error) {
 
 	cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, BootstrapTokens{}, fmt.Errorf("load TLS cert: %w", err)
 	}
 
@@ -124,7 +122,7 @@ func newServer(cfg Config, forTest bool) (*Server, BootstrapTokens, error) {
 
 	ln, err := tls.Listen("tcp", cfg.ListenAddr, tlsCfg)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, BootstrapTokens{}, fmt.Errorf("tls listen: %w", err)
 	}
 
@@ -200,7 +198,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	slog.Info("beart_server_shutting_down")
 	err := s.ipc.Shutdown(ctx)
 	if s.db != nil {
-		s.db.Close()
+		_ = s.db.Close()
 	}
 	slog.Info("beart_server_stopped")
 	return err

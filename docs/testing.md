@@ -54,18 +54,38 @@
 - Pagination cursor pass-through (daemon cursor ↔ MCP `nextCursor` 1:1).
 - Capability denial mapping (`E_CAPABILITY_DENIED`).
 
-## 2. What to run locally (no GitHub Actions right now)
+## 2. GitHub Actions CI
 
-There is **no** GitHub Actions CI on this repo at the moment. Use the commands in
-[AGENTS.md](../AGENTS.md) and [development.md](development.md):
+Hosted CI lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It runs on
+pull requests and pushes to `master`. The workflow is two jobs so a private-repo
+Actions quota stays small:
 
-- Lint: `gofmt`, `go vet`, `staticcheck`, `gosec`, `govulncheck`, `cargo fmt` / `clippy`
-- Test: `go test ./...`, time-bounded fuzz targets, `cargo test`
-- Build: static `go build` for linux/amd64 + arm64; `cargo build --release`
-- Budgets: `go test -bench` under `./internal/core/` (see table below)
-- Optional load: `go test -tags=load … ./test/`
+| Job | What it runs |
+|-----|----------------|
+| `lint-and-test` | `gofmt`, `go vet`, `staticcheck`, `gosec`, `govulncheck`, `cargo fmt`, `cargo clippy`, `go test ./... -count=1 -timeout 120s`, `cargo test`, and `TestPerfBudgets` |
+| `footprint` | `./scripts/ci/footprint.sh` (binary size, idle RSS, TUI cold start) |
 
-Re-adding hosted CI is tracked separately (see BRT-120 / BRT-121).
+Go and Cargo dependencies are cached. CI uses Go 1.26.x so `govulncheck` sees a
+patched standard library; `go.mod` still declares the language minimum.
+
+The same commands run locally. See [AGENTS.md](../AGENTS.md).
+
+```bash
+# Lint + tests (same as the lint-and-test job)
+gofmt -l .
+go vet ./...
+staticcheck ./...
+gosec -quiet -exclude=G115 ./...
+govulncheck ./...
+cargo fmt --check
+cargo clippy -- -D warnings
+go test ./... -count=1 -timeout 120s
+cargo test
+go test ./internal/core/ -run TestPerfBudgets -count=1 -timeout 120s
+
+# Footprint checks (same as the footprint job)
+./scripts/ci/footprint.sh
+```
 
 ## 3. Performance & footprint budgets
 
@@ -80,18 +100,44 @@ activities, ~5 projects, ~20 labels (regenerated deterministically).
 
 | Metric | Budget | Enforced how |
 |--------|--------|--------------|
-| Core DB open | < 200 ms | Local `BenchmarkDBOpen` |
-| Indexed issue get | < 20 ms | Local `BenchmarkIssueGet` |
-| FTS5 search | < 100 ms | Local `BenchmarkFTSSearch` |
-| Mutation create / update_state (+ audit) | < 50 ms | Local `BenchmarkIssueCreate` / `BenchmarkIssueUpdateState` |
-| Daemon idle RSS | < 30 MB | Target (not automated today) |
+| Core DB open | < 200 ms | `TestPerfBudgets` / `BenchmarkDBOpen` |
+| Indexed issue get | < 20 ms | `TestPerfBudgets` / `BenchmarkIssueGet` |
+| FTS5 search | < 100 ms | `TestPerfBudgets` / `BenchmarkFTSSearch` |
+| Mutation create / update_state (+ audit) | < 50 ms | `TestPerfBudgets` / `BenchmarkIssueCreate` / `BenchmarkIssueUpdateState` |
+| Daemon idle RSS | < 30 MB | `scripts/ci/measure-idle-rss.sh` (warning until strict mode) |
 | Daemon cold start (incl. migration) | < 200 ms | Target (not automated today) |
-| Binary size (daemon) | < 15 MB | Target (not automated today) |
-| TUI cold start | < 150 ms | Target (not automated today) |
+| Binary size (daemon) | < 15 MB | `scripts/ci/check-binary-size.sh` (**hard gate**, 15,000,000 bytes) |
+| TUI cold start | < 150 ms | `scripts/ci/measure-tui-cold-start.py` (warning until strict mode) |
 | Concurrency | >= 32 conns w/o p99 degradation | Optional load test (`-tags=load`) |
 
-Run the core microbenchmarks locally and treat overruns as failures before you merge.
-RSS / binary size / TUI cold-start / full end-to-end p99 remain documented targets.
+### Footprint scripts
+
+`./scripts/ci/footprint.sh` is the local and CI entry point:
+
+1. Builds static `beartd` with the [AGENTS.md](../AGENTS.md) flags for `linux/amd64`
+   and `linux/arm64`. Either binary that is not under **15,000,000 bytes** fails
+   the job. Sizes are printed.
+2. Starts that real `beartd` with a temporary `HOME`, config, data dir, and socket.
+   It never reads or writes the caller's live Beart data. After the socket accepts
+   connections and an idle wait, the script samples `VmRSS` from
+   `/proc/<pid>/status` several times and reports the **max** and **median**
+   against 30 MB (`30 × 1024 × 1024` bytes).
+3. Builds release `beart-tui`, starts it in a pseudo-terminal against that daemon,
+   and times launch to the first rendered frame. The reported number is the
+   **median** of several runs, against 150 ms.
+
+Binary size is a hard gate. Idle RSS and TUI cold start currently **warn**:
+the job summary is annotated and the job still succeeds. Measurement failures
+(daemon did not start, TUI never drew a frame) still fail the job.
+
+To make RSS and TUI timing hard gates later:
+
+```bash
+FOOTPRINT_STRICT=1 ./scripts/ci/footprint.sh
+```
+
+In CI, set `FOOTPRINT_STRICT: "1"` on the `footprint` job in
+`.github/workflows/ci.yml`.
 
 ## 4. Load test (optional)
 
