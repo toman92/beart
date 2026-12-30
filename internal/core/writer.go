@@ -560,7 +560,16 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 		updates["priority"] = *p.Priority
 	}
 	if p.AssigneeID != nil {
-		updates["assignee_id"] = *p.AssigneeID
+		if *p.AssigneeID == "" {
+			// "" means unassign (BRT-128): store SQL NULL, not an empty string.
+			updates["assignee_id"] = nil
+		} else {
+			id, rpcErr := w.resolveAssignee(tx, *p.AssigneeID)
+			if rpcErr != nil {
+				return nil, rpcErr
+			}
+			updates["assignee_id"] = id
+		}
 	}
 	if p.DueDate != nil {
 		updates["due_date"] = *p.DueDate
