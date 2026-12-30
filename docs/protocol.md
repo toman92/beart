@@ -218,6 +218,11 @@ method **prefix** (see `security.md`).
 - `issue.*`: `create`, `get`, `get_tree`, `list`, `update`, `update_state`, `delete`
   (soft), `restore`, `reparent`, `set_assignee`, `set_priority`, `set_due`,
   `change_iteration`
+  - `set_assignee`: `actor_id` is an actor UUID or a handle (actor name,
+    case-insensitive), resolved by the daemon; null or omitted unassigns. The target
+    must exist and be enabled (`E_VALIDATION` otherwise). Accepts `expected_version`.
+  - `get` and `list` results include a read-only `assignee_name`, omitted when
+    unassigned.
 - `dependency.*`: `add`, `remove`, `list` (blocking/blocked-by)
 - `comment.*`: `add`, `update`, `delete`, `list`, `get`
 - `search.*`: `issues`

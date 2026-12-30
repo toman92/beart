@@ -12,6 +12,7 @@ type Issue struct {
 	State          string  `json:"state"`
 	Priority       string  `json:"priority"`
 	AssigneeID     *string `json:"assignee_id,omitempty"`
+	AssigneeName   string  `json:"assignee_name,omitempty"` // read-only; set by issue get/list reads
 	DueDate        *string `json:"due_date,omitempty"`
 	Version        int     `json:"version"`
 	DeletedAt      *string `json:"deleted_at,omitempty"`
