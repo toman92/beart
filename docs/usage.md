@@ -122,9 +122,10 @@ beart issue create \
 beart issue list
 beart issue list --project <id> --state in_progress
 beart issue list --assignee <id>
+beart issue list --unassigned               # needs a beartd with this filter; older daemons ignore it
 beart issue list --json
 
-# Get a single issue (shows full detail + refs)
+# Get a single issue (shows the assignee's actor ID, or "unassigned"; --json adds refs)
 beart issue get <issue-id>
 beart issue get ENG-104
 
@@ -143,6 +144,10 @@ beart issue update <issue-id> --title="New title" --expected-version=3
 beart issue state <issue-id> in_progress
 beart issue state <issue-id> done
 
+# Assign to an actor (IDs: beart agent list / beart user list), or clear the assignee
+beart issue assign <issue-id> <actor-id>
+beart issue assign <issue-id> --unassign
+
 # Delete (soft — re-parents children to grandparent, audit chain preserved)
 beart issue delete <issue-id>
 
@@ -152,6 +157,8 @@ beart issue restore <issue-id>
 # Reparent (move an issue under a different parent, or null for top-level)
 beart issue update <issue-id> --parent <new-parent-id>
 ```
+
+With `--json`, `issue get` and `issue assign` include an `assignee` field holding the actor ID or `"unassigned"`. `assignee_id` is still omitted when nobody is assigned.
 
 **States**: `backlog` → `todo` → `in_progress` → `review` → `done`
 

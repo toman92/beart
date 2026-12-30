@@ -141,10 +141,11 @@ Config:
 
 Issue CRUD:
   issue create --project <id> --title "..." [flags]
-  issue list [--project <id>] [--state <s>] [flags]
+  issue list [--project <id>] [--state <s>] [--assignee <id> | --unassigned] [flags]
   issue get <id-or-key>
   issue update <id> [--title ...] [flags]
   issue state <id> <new-state>
+  issue assign <id> <actor-id> | --unassign
   issue delete <id>
 
 Project CRUD:
@@ -1037,7 +1038,7 @@ func redactKey(s string) string {
 
 func handleIssue(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|get|update|state|delete")
+		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|get|update|state|assign|delete")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -1051,6 +1052,8 @@ func handleIssue(args []string, jsonOut bool) {
 		handleIssueUpdate(args[1:], jsonOut)
 	case "state":
 		handleIssueState(args[1:], jsonOut)
+	case "assign":
+		handleIssueAssign(args[1:], jsonOut)
 	case "delete":
 		handleIssueDelete(args[1:], jsonOut)
 	default:
@@ -1126,8 +1129,13 @@ func handleIssueList(args []string, jsonOut bool) {
 	projectID := fs.String("project", "", "filter by project ID")
 	state := fs.String("state", "", "filter by state")
 	assigneeID := fs.String("assignee", "", "filter by assignee ID")
+	unassigned := fs.Bool("unassigned", false, "only issues without an assignee")
 	limit := fs.Int("limit", 50, "max results (1-200)")
 	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *unassigned && *assigneeID != "" {
+		fmt.Fprintln(os.Stderr, "error: --assignee and --unassigned are mutually exclusive")
 		os.Exit(2)
 	}
 
@@ -1150,6 +1158,7 @@ func handleIssueList(args []string, jsonOut bool) {
 	if *assigneeID != "" {
 		params.Filter.AssigneeID = *assigneeID
 	}
+	params.Filter.Unassigned = *unassigned
 
 	var result proto.PageResponse[proto.Issue]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1176,6 +1185,44 @@ func handleIssueList(args []string, jsonOut bool) {
 	)
 }
 
+// assigneeLabel returns the assignee's actor ID, or "unassigned".
+func assigneeLabel(i *proto.Issue) string {
+	if i.AssigneeID == nil || *i.AssigneeID == "" {
+		return "unassigned"
+	}
+	return *i.AssigneeID
+}
+
+// issueJSON adds an always-present "assignee" to the issue's JSON form, where
+// assignee_id is omitted when unset.
+type issueJSON struct {
+	*proto.Issue
+	Assignee string `json:"assignee"`
+}
+
+func newIssueJSON(i *proto.Issue) issueJSON {
+	return issueJSON{Issue: i, Assignee: assigneeLabel(i)}
+}
+
+type issueGetJSON struct {
+	Issue issueJSON       `json:"issue"`
+	Refs  proto.IssueRefs `json:"refs"`
+}
+
+// issueGetKV returns the fields shown by the human-readable `issue get`.
+func issueGetKV(i *proto.Issue) map[string]string {
+	return map[string]string{
+		"ID":       i.ID,
+		"Key":      i.IssueKey,
+		"Title":    i.Title,
+		"State":    i.State,
+		"Priority": i.Priority,
+		"Assignee": assigneeLabel(i),
+		"Project":  i.ProjectID,
+		"Version":  fmt.Sprintf("%d", i.Version),
+	}
+}
+
 func handleIssueGet(args []string, jsonOut bool) {
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: beart issue get <id-or-key>")
@@ -1200,19 +1247,10 @@ func handleIssueGet(args []string, jsonOut bool) {
 	}
 
 	if jsonOut {
-		printJSON(result)
+		printJSON(issueGetJSON{Issue: newIssueJSON(result.Issue), Refs: result.Refs})
 		return
 	}
-	i := result.Issue
-	printKV(map[string]string{
-		"ID":       i.ID,
-		"Key":      i.IssueKey,
-		"Title":    i.Title,
-		"State":    i.State,
-		"Priority": i.Priority,
-		"Project":  i.ProjectID,
-		"Version":  fmt.Sprintf("%d", i.Version),
-	})
+	printKV(issueGetKV(result.Issue))
 }
 
 const issueUpdateUsage = `usage: beart issue update <id> [--title=...] [--priority=urgent|high|medium|low|none] [--expected-version=N]
@@ -1479,6 +1517,84 @@ func handleIssueState(args []string, jsonOut bool) {
 		return
 	}
 	fmt.Printf("Issue %s → %s (v%d)\n", id, result.State, result.Version)
+}
+
+const issueAssignUsage = `usage: beart issue assign <id> <actor-id>
+       beart issue assign <id> --unassign`
+
+// parseIssueAssignArgs parses `issue assign` arguments. A nil ActorID in the
+// result clears the assignee.
+func parseIssueAssignArgs(args []string) (proto.IssueSetAssigneeParams, error) {
+	var params proto.IssueSetAssigneeParams
+	fs := flag.NewFlagSet("issue assign", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // the caller reports errors
+	unassign := fs.Bool("unassign", false, "clear the assignee")
+
+	// flag stops at the first positional; resume after each one so that
+	// --unassign works on either side of the issue ID.
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return params, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+
+	if len(pos) == 0 || pos[0] == "" {
+		return params, errors.New("missing issue id")
+	}
+	params.IssueID = pos[0]
+	if *unassign {
+		if len(pos) > 1 {
+			return params, errors.New("--unassign cannot be combined with an actor id")
+		}
+		return params, nil
+	}
+	if len(pos) < 2 || pos[1] == "" {
+		return params, errors.New("missing actor id (use --unassign to clear the assignee)")
+	}
+	if len(pos) > 2 {
+		return params, fmt.Errorf("unexpected argument %q", pos[2])
+	}
+	params.ActorID = &pos[1]
+	return params, nil
+}
+
+func handleIssueAssign(args []string, jsonOut bool) {
+	params, err := parseIssueAssignArgs(args)
+	if err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		fmt.Fprintln(os.Stderr, issueAssignUsage)
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	var result proto.Issue
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := c.Call(ctx, proto.MethodIssueSetAssignee, params, &result); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(newIssueJSON(&result))
+		return
+	}
+	fmt.Printf("Issue %s → %s (v%d)\n", result.IssueKey, assigneeLabel(&result), result.Version)
 }
 
 func handleIssueDelete(args []string, jsonOut bool) {

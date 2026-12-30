@@ -12,6 +12,7 @@ type Filter struct {
 	ProjectID   string `json:"project_id,omitempty"`
 	State       string `json:"state,omitempty"`
 	AssigneeID  string `json:"assignee_id,omitempty"`
+	Unassigned  bool   `json:"unassigned,omitempty"`
 	LabelID     string `json:"label_id,omitempty"`
 	LabelKey    string `json:"label_key,omitempty"` // lower(trim(name)); cross-project when project_id unset
 	Priority    string `json:"priority,omitempty"`

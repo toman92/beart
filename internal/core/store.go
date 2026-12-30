@@ -341,6 +341,9 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 		whereClauses = append(whereClauses, "i.assignee_id = ?")
 		args = append(args, filter.AssigneeID)
 	}
+	if filter.Unassigned {
+		whereClauses = append(whereClauses, "i.assignee_id IS NULL")
+	}
 	if filter.Priority != "" {
 		whereClauses = append(whereClauses, "i.priority = ?")
 		args = append(args, filter.Priority)

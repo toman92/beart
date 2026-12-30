@@ -963,6 +963,59 @@ func TestEndToEnd_MCPToolCall(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// Test: SetAssignee and the unassigned filter
+// ---------------------------------------------------------------------------
+
+func TestEndToEnd_SetAssignee(t *testing.T) {
+	td := setupTestDaemon(t)
+	cl := td.newClient(t)
+	defer cl.Close()
+
+	projectID := mustCreateProject(t, cl, "ASG", "Assign")
+	issueID := mustCreateIssue(t, cl, projectID, "first")
+	otherID := mustCreateIssue(t, cl, projectID, "second")
+
+	setAssignee := func(actorID *string) {
+		t.Helper()
+		var issue proto.Issue
+		params := proto.IssueSetAssigneeParams{IssueID: issueID, ActorID: actorID}
+		if err := cl.Call(context.Background(), proto.MethodIssueSetAssignee, params, &issue); err != nil {
+			t.Fatalf("set assignee: %v", err)
+		}
+	}
+	unassignedIDs := func() map[string]bool {
+		t.Helper()
+		var params proto.IssueListParams
+		params.Filter.Unassigned = true
+		var page pageResponse[proto.Issue]
+		if err := cl.Call(context.Background(), proto.MethodIssueList, params, &page); err != nil {
+			t.Fatalf("list unassigned: %v", err)
+		}
+		ids := map[string]bool{}
+		for _, i := range page.Items {
+			ids[i.ID] = true
+		}
+		return ids
+	}
+
+	setAssignee(&td.userID)
+	if got := mustGetIssue(t, cl, issueID).AssigneeID; got == nil || *got != td.userID {
+		t.Errorf("assignee = %v, want %q", got, td.userID)
+	}
+	if ids := unassignedIDs(); len(ids) != 1 || !ids[otherID] {
+		t.Errorf("unassigned after assign = %v, want only %s", ids, otherID)
+	}
+
+	setAssignee(nil)
+	if got := mustGetIssue(t, cl, issueID).AssigneeID; got != nil {
+		t.Errorf("assignee after unassign = %q, want nil", *got)
+	}
+	if ids := unassignedIDs(); len(ids) != 2 {
+		t.Errorf("unassigned after unassign = %v, want both issues", ids)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
 
