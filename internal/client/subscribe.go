@@ -33,6 +33,7 @@ type subscriber struct {
 	readStop    chan struct{}
 	c           *conn
 	cl          *caller
+	onDead      func(error)
 }
 
 func newSubscriber(c *conn, cl *caller) *subscriber {
@@ -105,10 +106,22 @@ func (s *subscriber) subscribe(ctx context.Context, filter SubscribeFilter, hand
 }
 
 func (s *subscriber) readLoop() {
+	var loopErr error
+	defer func() {
+		s.readRunning.Store(false)
+		if loopErr == nil {
+			loopErr = ErrClientDead
+		}
+		s.cl.failAll(loopErr)
+		if s.onDead != nil {
+			s.onDead(loopErr)
+		}
+	}()
+
 	for s.readRunning.Load() {
 		raw, err := s.c.ReadFrame()
 		if err != nil {
-			s.readRunning.Store(false)
+			loopErr = err
 			return
 		}
 

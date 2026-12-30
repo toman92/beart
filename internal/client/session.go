@@ -83,7 +83,7 @@ func handshake(ctx context.Context, c *conn, token string, protocolVersion int) 
 		return nil, fmt.Errorf("marshal hello request: %w", err)
 	}
 
-	if err := c.WriteFrame(reqRaw); err != nil {
+	if err := c.WriteFrameContext(ctx, reqRaw); err != nil {
 		return nil, fmt.Errorf("write hello frame: %w", err)
 	}
 

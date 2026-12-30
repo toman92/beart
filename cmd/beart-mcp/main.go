@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -11,19 +12,21 @@ import (
 
 func main() {
 	server := mcp.NewServer()
-	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		sig := <-sigCh
 		fmt.Fprintf(os.Stderr, "[beart-mcp] received %s, shutting down\n", sig)
-		// Close stdin so Run's read loop exits on EOF and defer runs cleanup.
-		_ = os.Stdin.Close()
+		cancel()
 	}()
 
-	if err := server.Run(); err != nil {
+	if err := server.RunContext(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "beart-mcp: %v\n", err)
+		server.Close()
 		os.Exit(1)
 	}
 }

@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,13 +16,6 @@ import (
 	"github.com/toman92/beart/internal/proto"
 )
 
-const (
-	daemonKeepaliveInterval = 90 * time.Second
-	daemonPingTimeout       = 10 * time.Second
-	daemonConnectAttempts   = 5
-	daemonConnectBackoff    = 200 * time.Millisecond
-)
-
 type Server struct {
 	transport  *Transport
 	client     *client.Client
@@ -31,19 +26,36 @@ type Server struct {
 	token      string
 	socketPath string
 	dialCfg    client.DialConfig
+	timeouts   mcpTimeouts
+	procCtx    context.Context
 
-	keepaliveStop chan struct{}
-	keepaliveDone chan struct{}
+	keepaliveMu      sync.Mutex
+	keepaliveStop    chan struct{}
+	keepaliveDone    chan struct{}
+	keepaliveStarted bool
+	closeOnce        sync.Once
 }
 
 func NewServer() *Server {
 	return &Server{
 		transport: NewTransport(),
 		tools:     make(map[string]*RegisteredTool),
+		timeouts:  loadTimeouts(),
+		procCtx:   context.Background(),
 	}
 }
 
 func (s *Server) Run() error {
+	return s.RunContext(context.Background())
+}
+
+func (s *Server) RunContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.procCtx = ctx
+	s.timeouts = loadTimeouts()
+
 	s.transport.Log("starting beart-mcp server version=%s pid=%d", ServerVersion, os.Getpid())
 	defer s.Close()
 
@@ -68,11 +80,21 @@ func (s *Server) Run() error {
 	RegisterTools(s)
 	s.resources = NewResourcesHandler(s)
 
+	s.startKeepalive()
 	s.transport.Log("waiting for MCP requests (daemon connect is lazy)")
 
 	for {
-		req, err := s.transport.ReadRequest()
+		if err := ctx.Err(); err != nil {
+			s.transport.Log("shutdown requested, pid=%d", os.Getpid())
+			return nil
+		}
+
+		req, err := s.transport.ReadRequestContext(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				s.transport.Log("shutdown requested, pid=%d", os.Getpid())
+				return nil
+			}
 			if err == io.EOF {
 				s.transport.Log("stdin closed, shutting down pid=%d", os.Getpid())
 				return nil
@@ -123,8 +145,47 @@ func (s *Server) handleNotification(req *proto.Request) {
 	}
 }
 
+func (s *Server) ensureTimeouts() {
+	if s.timeouts.request > 0 && s.timeouts.ping > 0 && s.timeouts.keepalive > 0 &&
+		s.timeouts.connect > 0 && s.timeouts.connectBudget > 0 && s.timeouts.connectBackoff > 0 &&
+		s.timeouts.connectAttempts > 0 {
+		return
+	}
+	loaded := loadTimeouts()
+	if s.timeouts.request <= 0 {
+		s.timeouts.request = loaded.request
+	}
+	if s.timeouts.ping <= 0 {
+		s.timeouts.ping = loaded.ping
+	}
+	if s.timeouts.keepalive <= 0 {
+		s.timeouts.keepalive = loaded.keepalive
+	}
+	if s.timeouts.connect <= 0 {
+		s.timeouts.connect = loaded.connect
+	}
+	if s.timeouts.connectBudget <= 0 {
+		s.timeouts.connectBudget = loaded.connectBudget
+	}
+	if s.timeouts.connectBackoff <= 0 {
+		s.timeouts.connectBackoff = loaded.connectBackoff
+	}
+	if s.timeouts.connectAttempts <= 0 {
+		s.timeouts.connectAttempts = loaded.connectAttempts
+	}
+}
+
+func (s *Server) requestContext() (context.Context, context.CancelFunc) {
+	s.ensureTimeouts()
+	parent := s.procCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, s.timeouts.request)
+}
+
 func (s *Server) handleRequest(req *proto.Request) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := s.requestContext()
 	defer cancel()
 
 	switch req.Method {
@@ -185,9 +246,15 @@ func (s *Server) handleInitialize(ctx context.Context, req *proto.Request) error
 	return s.transport.WriteResult(req.ID, result)
 }
 
+func (s *Server) writeUnavailable(req *proto.Request, err error) error {
+	return s.transport.WriteError(req.ID, MCPCodeInternalError, unavailable(err).Error(), map[string]any{
+		"name": "E_UNAVAILABLE",
+	})
+}
+
 func (s *Server) handleToolsList(ctx context.Context, req *proto.Request) error {
 	if err := s.ensureDaemonConnection(ctx); err != nil {
-		return s.transport.WriteError(req.ID, MCPCodeInternalError, fmt.Sprintf("daemon unavailable: %v", err), nil)
+		return s.writeUnavailable(req, err)
 	}
 
 	// List every registered tool. Capability enforcement happens on tools/call and in
@@ -212,7 +279,7 @@ func (s *Server) handleToolsList(ctx context.Context, req *proto.Request) error 
 
 func (s *Server) handleToolsCall(ctx context.Context, req *proto.Request) error {
 	if err := s.ensureDaemonConnection(ctx); err != nil {
-		return s.transport.WriteError(req.ID, MCPCodeInternalError, fmt.Sprintf("daemon unavailable: %v", err), nil)
+		return s.transport.WriteResult(req.ID, unavailableResult(err))
 	}
 
 	var params struct {
@@ -253,8 +320,9 @@ func (s *Server) handleToolsCall(ctx context.Context, req *proto.Request) error 
 	return s.transport.WriteResult(req.ID, result)
 }
 
-func (s *Server) connect() error {
-	cl, err := client.NewClientDial(s.dialCfg, s.token)
+func (s *Server) connect(ctx context.Context) error {
+	s.ensureTimeouts()
+	cl, err := client.NewClientDialContext(ctx, s.dialCfg, s.token)
 	if err != nil {
 		target := s.socketPath
 		if s.dialCfg.Network == client.NetworkTLS {
@@ -263,10 +331,8 @@ func (s *Server) connect() error {
 		return fmt.Errorf("failed to connect to local tracker daemon at %s: %w\nPlease ensure the daemon is running using 'beartd daemon' or 'systemctl --user start beart-daemon'", target, err)
 	}
 
-	hadClient := false
 	s.clientMu.Lock()
 	old := s.client
-	hadClient = old != nil
 	s.client = cl
 	s.clientMu.Unlock()
 
@@ -276,116 +342,176 @@ func (s *Server) connect() error {
 	} else {
 		s.transport.Log("connected to daemon at %s", s.socketPath)
 	}
-	if !hadClient {
-		s.startKeepalive()
-	}
 	return nil
 }
 
 func (s *Server) connectWithRetry(ctx context.Context) error {
-	backoff := daemonConnectBackoff
+	if ctx == nil {
+		ctx = s.procCtx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.ensureTimeouts()
+	budgetCtx, cancel := context.WithTimeout(ctx, s.timeouts.connectBudget)
+	defer cancel()
+
+	backoff := s.timeouts.connectBackoff
 	var lastErr error
-	for attempt := 1; attempt <= daemonConnectAttempts; attempt++ {
-		if err := s.connect(); err == nil {
-			return nil
-		} else {
-			lastErr = err
+	for attempt := 1; attempt <= s.timeouts.connectAttempts; attempt++ {
+		if err := budgetCtx.Err(); err != nil {
+			if lastErr != nil {
+				return unavailable(lastErr)
+			}
+			return unavailable(err)
 		}
-		if attempt == daemonConnectAttempts {
+		dialCtx, dialCancel := context.WithTimeout(budgetCtx, s.timeouts.connect)
+		err := s.connect(dialCtx)
+		dialCancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if attempt == s.timeouts.connectAttempts {
 			break
 		}
-		s.transport.Log("daemon connect attempt %d/%d failed: %v", attempt, daemonConnectAttempts, lastErr)
+		s.transport.Log("daemon connect attempt %d/%d failed: %v", attempt, s.timeouts.connectAttempts, lastErr)
+		jitter := backoffJitter(backoff)
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(backoff):
+		case <-budgetCtx.Done():
+			return unavailable(lastErr)
+		case <-time.After(backoff + jitter):
 		}
-		if backoff < 2*time.Second {
+		if backoff < 800*time.Millisecond {
 			backoff *= 2
 		}
 	}
-	return lastErr
+	return unavailable(lastErr)
 }
 
-func (s *Server) reconnect() error {
+func (s *Server) reconnect(ctx context.Context) error {
 	s.transport.Log("daemon connection lost, reconnecting...")
-	return s.connectWithRetry(context.Background())
+	s.dropClient()
+	return s.connectWithRetry(ctx)
+}
+
+func (s *Server) dropClient() {
+	s.clientMu.Lock()
+	old := s.client
+	s.client = nil
+	s.clientMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 }
 
 func (s *Server) startKeepalive() {
-	s.stopKeepalive()
-
+	s.ensureTimeouts()
+	s.keepaliveMu.Lock()
+	if s.keepaliveStarted {
+		s.keepaliveMu.Unlock()
+		return
+	}
+	s.keepaliveStarted = true
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	s.keepaliveStop = stop
 	s.keepaliveDone = done
+	procCtx := s.procCtx
+	if procCtx == nil {
+		procCtx = context.Background()
+	}
+	interval := s.timeouts.keepalive
+	s.keepaliveMu.Unlock()
 
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(daemonKeepaliveInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 
 		for {
 			select {
 			case <-stop:
 				return
+			case <-procCtx.Done():
+				return
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), daemonPingTimeout)
+				ctx, cancel := context.WithTimeout(procCtx, s.timeouts.ping)
 				err := s.pingDaemon(ctx)
 				cancel()
 				if err == nil {
 					continue
 				}
-				if !client.IsConnectionError(err) {
+				if !client.IsConnectionError(err) && !isUnavailable(err) {
 					s.transport.Log("keepalive ping failed: %v", err)
 					continue
 				}
-				if reconnErr := s.reconnect(); reconnErr != nil {
+				reconnCtx, reconnCancel := context.WithTimeout(procCtx, s.timeouts.connectBudget)
+				if reconnErr := s.reconnect(reconnCtx); reconnErr != nil {
 					s.transport.Log("keepalive reconnect failed: %v", reconnErr)
 				} else {
 					s.transport.Log("keepalive reconnect ok")
 				}
+				reconnCancel()
 			}
 		}
 	}()
 }
 
 func (s *Server) stopKeepalive() {
-	if s.keepaliveStop == nil {
+	s.keepaliveMu.Lock()
+	stop := s.keepaliveStop
+	done := s.keepaliveDone
+	if stop == nil {
+		s.keepaliveMu.Unlock()
 		return
 	}
-	close(s.keepaliveStop)
-	<-s.keepaliveDone
 	s.keepaliveStop = nil
-	s.keepaliveDone = nil
+	s.keepaliveMu.Unlock()
+
+	close(stop)
+	if done != nil {
+		<-done
+	}
 }
 
 func (s *Server) pingDaemon(ctx context.Context) error {
 	return s.withClient(func(cl *client.Client) error {
+		if cl.Dead() {
+			return client.ErrClientDead
+		}
 		return cl.Call(ctx, proto.MethodSessionPing, nil, nil)
 	})
 }
 
 // ensureDaemonConnection verifies the daemon socket is alive and reconnects if needed.
 func (s *Server) ensureDaemonConnection(ctx context.Context) error {
+	s.ensureTimeouts()
 	s.clientMu.Lock()
-	hasClient := s.client != nil
+	cl := s.client
 	s.clientMu.Unlock()
-	if !hasClient {
+	if cl == nil || cl.Dead() {
 		return s.connectWithRetry(ctx)
 	}
 
-	err := s.pingDaemon(ctx)
+	pingCtx, cancel := context.WithTimeout(ctx, s.timeouts.ping)
+	err := s.pingDaemon(pingCtx)
+	cancel()
 	if err == nil {
 		return nil
 	}
 	if !client.IsConnectionError(err) {
 		return err
 	}
-	if reconnErr := s.reconnect(); reconnErr != nil {
+	if reconnErr := s.reconnect(ctx); reconnErr != nil {
 		return reconnErr
 	}
-	return s.pingDaemon(ctx)
+	pingCtx, cancel = context.WithTimeout(ctx, s.timeouts.ping)
+	defer cancel()
+	if err := s.pingDaemon(pingCtx); err != nil {
+		return unavailable(err)
+	}
+	return nil
 }
 
 func (s *Server) withClient(fn func(*client.Client) error) error {
@@ -393,7 +519,7 @@ func (s *Server) withClient(fn func(*client.Client) error) error {
 	cl := s.client
 	s.clientMu.Unlock()
 	if cl == nil {
-		return errors.New("daemon client not connected")
+		return unavailable(errors.New("daemon client not connected"))
 	}
 	return fn(cl)
 }
@@ -404,7 +530,7 @@ func (s *Server) handleResourcesList(ctx context.Context, req *proto.Request) er
 
 func (s *Server) handleResourcesRead(ctx context.Context, req *proto.Request) error {
 	if err := s.ensureDaemonConnection(ctx); err != nil {
-		return s.transport.WriteError(req.ID, MCPCodeInternalError, fmt.Sprintf("daemon unavailable: %v", err), nil)
+		return s.writeUnavailable(req, err)
 	}
 	return s.resources.HandleRead(ctx, req)
 }
@@ -414,34 +540,45 @@ func (s *Server) handleResourcesTemplatesList(ctx context.Context, req *proto.Re
 }
 
 func (s *Server) Close() {
-	s.stopKeepalive()
-	s.clientMu.Lock()
-	if s.client != nil {
-		_ = s.client.Close()
-		s.client = nil
-	}
-	s.clientMu.Unlock()
+	s.closeOnce.Do(func() {
+		s.dropClient()
+		s.stopKeepalive()
+	})
 }
 
 func (s *Server) CallDaemon(ctx context.Context, method string, params any, result any) error {
+	s.ensureTimeouts()
+	params = prepareCallParams(method, params)
+
 	err := s.withClient(func(cl *client.Client) error {
 		return cl.Call(ctx, method, params, result)
 	})
-	if err == nil || !client.IsConnectionError(err) {
-		if err != nil {
-			s.transport.Log("daemon call %s failed: %v", method, err)
-		}
+	if err == nil {
+		return nil
+	}
+	if !client.IsConnectionError(err) {
+		s.transport.Log("daemon call %s failed: %v", method, err)
 		return err
 	}
 
-	s.transport.Log("daemon call %s connection error, retrying after reconnect: %v", method, err)
-	if reconnErr := s.reconnect(); reconnErr != nil {
-		return fmt.Errorf("reconnect failed: %w", reconnErr)
+	s.transport.Log("daemon call %s connection error, reconnecting: %v", method, err)
+	if reconnErr := s.reconnect(ctx); reconnErr != nil {
+		return reconnErr
+	}
+	if !methodSafeToRetry(method) {
+		return unavailable(err)
 	}
 
-	return s.withClient(func(cl *client.Client) error {
+	s.transport.Log("daemon call %s retrying after reconnect", method)
+	if retryErr := s.withClient(func(cl *client.Client) error {
 		return cl.Call(ctx, method, params, result)
-	})
+	}); retryErr != nil {
+		if client.IsConnectionError(retryErr) {
+			return unavailable(retryErr)
+		}
+		return retryErr
+	}
+	return nil
 }
 
 func (s *Server) Actor() proto.Actor {
@@ -452,4 +589,16 @@ func (s *Server) Actor() proto.Actor {
 		return proto.Actor{}
 	}
 	return cl.Actor()
+}
+
+func backoffJitter(backoff time.Duration) time.Duration {
+	span := backoff/2 + 1
+	if span <= 1 {
+		return 0
+	}
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return 0
+	}
+	return time.Duration(binary.LittleEndian.Uint64(buf[:]) % uint64(span))
 }
