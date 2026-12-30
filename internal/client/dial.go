@@ -19,6 +19,12 @@ const (
 	NetworkTLS  Network = "tls"
 )
 
+const (
+	tcpKeepAliveIdle     = 15 * time.Second
+	tcpKeepAliveInterval = 5 * time.Second
+	tcpKeepAliveCount    = 3
+)
+
 // DialConfig describes how to reach a Beart daemon or beart-server.
 // Personal mode uses NetworkUnix; connected mode uses NetworkTLS with BEART_REMOTE.
 type DialConfig struct {
@@ -87,6 +93,18 @@ func DialConfigFromEnv() (DialConfig, error) {
 	return DefaultUnixDialConfig(socketPath), nil
 }
 
+func tcpDialer(timeout time.Duration) *net.Dialer {
+	return &net.Dialer{
+		Timeout: timeout,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable:   true,
+			Idle:     tcpKeepAliveIdle,
+			Interval: tcpKeepAliveInterval,
+			Count:    tcpKeepAliveCount,
+		},
+	}
+}
+
 // Dial opens a connection according to cfg. For unix, behavior matches the
 // historical net.DialTimeout("unix", …) path. For TLS, MinVersion is TLS 1.3.
 func Dial(ctx context.Context, cfg DialConfig) (net.Conn, error) {
@@ -115,7 +133,7 @@ func Dial(ctx context.Context, cfg DialConfig) (net.Conn, error) {
 			tlsCfg.MinVersion = tls.VersionTLS13
 		}
 		d := tls.Dialer{
-			NetDialer: &net.Dialer{Timeout: timeout},
+			NetDialer: tcpDialer(timeout),
 			Config:    tlsCfg,
 		}
 		return d.DialContext(ctx, "tcp", cfg.Address)

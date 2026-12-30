@@ -503,8 +503,12 @@ Logs go to **stderr and the file** (0600). Every tool call, reconnect, and daemo
 
 | Mechanism | What it does |
 |-----------|----------------|
-| **Keepalive** | Sends `session.ping` to the daemon every 90s (daemon idle timeout is 5 min) |
-| **Auto-reconnect** | On `broken pipe` / EOF / connection reset, reconnects and retries the request once |
+| **Keepalive** | Sends `session.ping` to the daemon every 90s (daemon idle timeout is 5 min). A failed ping drops the client and redials. |
+| **Deadlines** | Read/write deadlines follow the call context. A timeout or deadline is treated as a dead connection. |
+| **Auto-reconnect** | On timeout, `broken pipe`, EOF, or connection reset, close the client and redial with backoff and jitter. |
+| **Safe retry** | After reconnect, retry once for read-only methods. Writes that support `idempotency_key` get a minted key before the first attempt so a retry cannot duplicate the mutation. Other writes are not replayed. |
+| **E_UNAVAILABLE** | While the writer is down, tool calls return structured `E_UNAVAILABLE` within the ping + connect budget (about 7s by default), not a 30s hang. |
+| **SIGTERM / SIGINT** | Cancel the process, stop keepalive, close the writer client, and exit promptly, including mid-call and while blocked on stdin. |
 | **Initialize probe** | Verifies daemon connectivity on every MCP `initialize` handshake |
 | **MCP `ping`** | Responds to host health checks (Cursor, etc.) without error spam |
 

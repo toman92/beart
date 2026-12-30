@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/toman92/beart/internal/client"
 	"github.com/toman92/beart/internal/proto"
@@ -17,11 +18,78 @@ const (
 	MCPCodeInvalidParams  = -32602
 )
 
+// ErrUnavailable is returned when the writer cannot be reached after reconnect.
+var ErrUnavailable = errors.New("E_UNAVAILABLE")
+
+// UnavailableError is a structured writer-down error for MCP callers.
+type UnavailableError struct {
+	Err error
+}
+
+func (e *UnavailableError) Error() string {
+	if e == nil || e.Err == nil {
+		return "E_UNAVAILABLE: writer unavailable"
+	}
+	return fmt.Sprintf("E_UNAVAILABLE: writer unavailable: %v", e.Err)
+}
+
+func (e *UnavailableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func unavailable(err error) error {
+	if err == nil {
+		return &UnavailableError{}
+	}
+	var existing *UnavailableError
+	if errors.As(err, &existing) {
+		return err
+	}
+	return &UnavailableError{Err: err}
+}
+
+func isUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var u *UnavailableError
+	return errors.As(err, &u) || errors.Is(err, ErrUnavailable) || client.IsConnectionError(err)
+}
+
+func unavailableResult(err error) *ToolResult {
+	msg := "writer unavailable"
+	if err != nil {
+		msg = err.Error()
+		msg = strings.TrimPrefix(msg, "E_UNAVAILABLE: ")
+	}
+	payload := map[string]any{
+		"code":    proto.CodeInternal,
+		"name":    "E_UNAVAILABLE",
+		"message": msg,
+	}
+	payloadJSON, _ := json.Marshal(payload)
+	return &ToolResult{
+		Content: []ContentBlock{
+			{
+				Type: "text",
+				Text: fmt.Sprintf("E_UNAVAILABLE: %s\n%s", msg, string(payloadJSON)),
+			},
+		},
+		IsError: true,
+	}
+}
+
 func mapDaemonError(method string, err error) *ToolResult {
+	if isUnavailable(err) {
+		return unavailableResult(err)
+	}
 	var ce *client.ClientError
 	if !errors.As(err, &ce) {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil
+			return unavailableResult(err)
 		}
 		return nil
 	}

@@ -334,8 +334,14 @@ func TestErrorMapping_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	result := mapDaemonError("test.method", ctx.Err())
-	if result != nil {
-		t.Error("expected nil result for cancelled context (should be handled as JSON-RPC error)")
+	if result == nil {
+		t.Fatal("expected structured E_UNAVAILABLE result for cancelled context")
+	}
+	if !result.IsError {
+		t.Error("expected IsError=true")
+	}
+	if len(result.Content) != 1 || !strings.Contains(result.Content[0].Text, "E_UNAVAILABLE") {
+		t.Errorf("expected E_UNAVAILABLE in result, got %+v", result)
 	}
 }
 
