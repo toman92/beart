@@ -158,13 +158,13 @@ func (s *Store) CreateIssue(q Querier, issue *proto.Issue) error {
 
 func (s *Store) GetIssue(q Querier, idOrKey string) (*proto.Issue, error) {
 	var i proto.Issue
-	var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy sql.NullString
+	var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy, assigneeName sql.NullString
 	err := q.QueryRow(
-		`SELECT id, project_id, iteration_id, parent_id, sequence_number, issue_key, title, description, state, priority, assignee_id, due_date, version, deleted_at, deleted_by, created_at, updated_at
-		 FROM issues WHERE id = ? OR issue_key = ?`, idOrKey, idOrKey,
+		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
+		 FROM issues i LEFT JOIN actors a ON a.id = i.assignee_id WHERE i.id = ? OR i.issue_key = ?`, idOrKey, idOrKey,
 	).Scan(&i.ID, &i.ProjectID, &iterationID, &parentID, &i.SequenceNumber, &i.IssueKey,
 		&i.Title, &i.Description, &i.State, &i.Priority, &assigneeID, &dueDate,
-		&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt)
+		&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt, &assigneeName)
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +177,7 @@ func (s *Store) GetIssue(q Querier, idOrKey string) (*proto.Issue, error) {
 	if assigneeID.Valid {
 		i.AssigneeID = &assigneeID.String
 	}
+	i.AssigneeName = assigneeName.String
 	if dueDate.Valid {
 		i.DueDate = &dueDate.String
 	}
@@ -407,8 +408,8 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 		args = append(args, cursorArgs...)
 	}
 
-	query := fmt.Sprintf(`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at
-		FROM issues i%s ORDER BY %s LIMIT ?`, where, issueListOrderBy(sort, order))
+	query := fmt.Sprintf(`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
+		FROM issues i LEFT JOIN actors a ON a.id = i.assignee_id%s ORDER BY %s LIMIT ?`, where, issueListOrderBy(sort, order))
 	args = append(args, limit+1)
 
 	rows, err := q.Query(query, args...)
@@ -419,10 +420,10 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 	var issues []*proto.Issue
 	for rows.Next() {
 		var i proto.Issue
-		var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy sql.NullString
+		var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy, assigneeName sql.NullString
 		if err := rows.Scan(&i.ID, &i.ProjectID, &iterationID, &parentID, &i.SequenceNumber, &i.IssueKey,
 			&i.Title, &i.Description, &i.State, &i.Priority, &assigneeID, &dueDate,
-			&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt); err != nil {
+			&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt, &assigneeName); err != nil {
 			return nil, err
 		}
 		if iterationID.Valid {
@@ -434,6 +435,7 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 		if assigneeID.Valid {
 			i.AssigneeID = &assigneeID.String
 		}
+		i.AssigneeName = assigneeName.String
 		if dueDate.Valid {
 			i.DueDate = &dueDate.String
 		}
@@ -450,8 +452,9 @@ func (s *Store) ListIssues(q Querier, limit int, cursor, sort, order string, fil
 
 func (s *Store) GetIssueChildren(q Querier, parentID string) ([]*proto.Issue, error) {
 	rows, err := q.Query(
-		`SELECT id, project_id, iteration_id, parent_id, sequence_number, issue_key, title, description, state, priority, assignee_id, due_date, version, deleted_at, deleted_by, created_at, updated_at
-		 FROM issues WHERE parent_id = ? AND deleted_at IS NULL ORDER BY sequence_number`, parentID,
+		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
+		 FROM issues i LEFT JOIN actors a ON a.id = i.assignee_id
+		 WHERE i.parent_id = ? AND i.deleted_at IS NULL ORDER BY i.sequence_number`, parentID,
 	)
 	if err != nil {
 		return nil, err
@@ -462,8 +465,9 @@ func (s *Store) GetIssueChildren(q Querier, parentID string) ([]*proto.Issue, er
 
 func (s *Store) GetIssueBlocking(q Querier, issueID string) ([]*proto.Issue, error) {
 	rows, err := q.Query(
-		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at
+		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
 		 FROM issue_dependencies d JOIN issues i ON i.id = d.blocking_issue_id
+		 LEFT JOIN actors a ON a.id = i.assignee_id
 		 WHERE d.blocked_issue_id = ? AND i.deleted_at IS NULL`, issueID,
 	)
 	if err != nil {
@@ -475,8 +479,9 @@ func (s *Store) GetIssueBlocking(q Querier, issueID string) ([]*proto.Issue, err
 
 func (s *Store) GetIssueBlockedBy(q Querier, issueID string) ([]*proto.Issue, error) {
 	rows, err := q.Query(
-		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at
+		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
 		 FROM issue_dependencies d JOIN issues i ON i.id = d.blocked_issue_id
+		 LEFT JOIN actors a ON a.id = i.assignee_id
 		 WHERE d.blocking_issue_id = ? AND i.deleted_at IS NULL`, issueID,
 	)
 	if err != nil {
@@ -921,6 +926,27 @@ func (s *Store) GetActor(q Querier, id string) (*proto.Actor, error) {
 	return &a, nil
 }
 
+// FindActorsByName returns every actor whose name matches case-insensitively,
+// without kind or capabilities. It compares in Go because SQLite only folds ASCII.
+func (s *Store) FindActorsByName(q Querier, name string) ([]*proto.Actor, error) {
+	rows, err := q.Query("SELECT id, name, enabled FROM actors")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var actors []*proto.Actor
+	for rows.Next() {
+		var a proto.Actor
+		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled); err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(a.Name, name) {
+			actors = append(actors, &a)
+		}
+	}
+	return actors, rows.Err()
+}
+
 func (s *Store) CreateActor(q Querier, a *proto.Actor, tokenHash string) error {
 	capsJSON, _ := json.Marshal(a.Capabilities)
 	now := NowMS()
@@ -1044,10 +1070,10 @@ func scanIssues(rows *sql.Rows) ([]*proto.Issue, error) {
 	var issues []*proto.Issue
 	for rows.Next() {
 		var i proto.Issue
-		var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy sql.NullString
+		var iterationID, parentID, assigneeID, dueDate, deletedAt, deletedBy, assigneeName sql.NullString
 		if err := rows.Scan(&i.ID, &i.ProjectID, &iterationID, &parentID, &i.SequenceNumber, &i.IssueKey,
 			&i.Title, &i.Description, &i.State, &i.Priority, &assigneeID, &dueDate,
-			&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt); err != nil {
+			&i.Version, &deletedAt, &deletedBy, &i.CreatedAt, &i.UpdatedAt, &assigneeName); err != nil {
 			return nil, err
 		}
 		if iterationID.Valid {
@@ -1059,6 +1085,7 @@ func scanIssues(rows *sql.Rows) ([]*proto.Issue, error) {
 		if assigneeID.Valid {
 			i.AssigneeID = &assigneeID.String
 		}
+		i.AssigneeName = assigneeName.String
 		if dueDate.Valid {
 			i.DueDate = &dueDate.String
 		}

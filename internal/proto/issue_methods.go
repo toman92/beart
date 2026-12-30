@@ -61,10 +61,13 @@ type IssueReparentParams struct {
 	IdempotencyKey  string  `json:"idempotency_key,omitempty"`
 }
 
+// IssueSetAssigneeParams assigns an issue. ActorID is an actor UUID or a handle
+// (the actor's name, case-insensitive); nil clears the assignee.
 type IssueSetAssigneeParams struct {
-	IssueID        string  `json:"issue_id"`
-	ActorID        *string `json:"actor_id,omitempty"`
-	IdempotencyKey string  `json:"idempotency_key,omitempty"`
+	IssueID         string  `json:"issue_id"`
+	ActorID         *string `json:"actor_id,omitempty"`
+	ExpectedVersion int     `json:"expected_version,omitempty"`
+	IdempotencyKey  string  `json:"idempotency_key,omitempty"`
 }
 
 type IssueSetPriorityParams struct {

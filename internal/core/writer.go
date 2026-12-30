@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/toman92/beart/internal/proto"
 )
@@ -811,6 +813,45 @@ func (w *Writer) execIssueReparent(tx *sql.Tx, params json.RawMessage, actorID s
 	return reply(issue)
 }
 
+// resolveAssignee turns an actor UUID or handle into the ID of an enabled actor.
+// Callers may lack agent.list/user.list, so errors only echo the caller's input
+// and never reveal other actor details.
+func (w *Writer) resolveAssignee(tx *sql.Tx, idOrHandle string) (string, *proto.RPCError) {
+	if strings.TrimSpace(idOrHandle) == "" {
+		return "", proto.ErrValidation("actor_id", "assignee cannot be empty")
+	}
+	unknown := proto.ErrValidation("actor_id", fmt.Sprintf("unknown assignee %q", idOrHandle))
+
+	var actor *proto.Actor
+	if isUUID(idOrHandle) {
+		var err error
+		actor, err = w.store.GetActor(tx, strings.ToLower(idOrHandle))
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", unknown
+		}
+		if err != nil {
+			return "", toRPC(err)
+		}
+	} else {
+		matches, err := w.store.FindActorsByName(tx, idOrHandle)
+		if err != nil {
+			return "", toRPC(err)
+		}
+		switch len(matches) {
+		case 0:
+			return "", unknown
+		case 1:
+			actor = matches[0]
+		default:
+			return "", proto.ErrValidation("actor_id", fmt.Sprintf("ambiguous assignee %q, use the actor ID", idOrHandle))
+		}
+	}
+	if !actor.Enabled {
+		return "", proto.ErrValidation("actor_id", fmt.Sprintf("assignee %q is disabled or revoked", idOrHandle))
+	}
+	return actor.ID, nil
+}
+
 func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
 	p, rpcErr := rawTo[proto.IssueSetAssigneeParams](params)
 	if rpcErr != nil {
@@ -822,8 +863,16 @@ func (w *Writer) execIssueSetAssignee(tx *sql.Tx, params json.RawMessage, actorI
 	}
 	issueID := issue.ID
 
-	updates := map[string]interface{}{"assignee_id": p.ActorID}
-	if _, err := w.store.UpdateIssue(tx, issueID, updates, 0); err != nil {
+	var assigneeID *string
+	if p.ActorID != nil {
+		id, rpcErr := w.resolveAssignee(tx, *p.ActorID)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		assigneeID = &id
+	}
+	updates := map[string]interface{}{"assignee_id": assigneeID}
+	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
 	issue, err := w.store.GetIssue(tx, issueID)

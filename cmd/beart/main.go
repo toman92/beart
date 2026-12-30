@@ -1159,6 +1159,9 @@ func handleIssueList(args []string, jsonOut bool) {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
+	for i := range result.Items {
+		fillAssigneeName(&result.Items[i])
+	}
 
 	if jsonOut {
 		printJSON(result)
@@ -1167,13 +1170,23 @@ func handleIssueList(args []string, jsonOut bool) {
 	printTable(
 		[]string{"Key", "Title", "State", "Priority", "Assignee"},
 		collect(result.Items, func(i proto.Issue) []string {
-			assignee := ""
-			if i.AssigneeID != nil {
-				assignee = *i.AssigneeID
-			}
-			return []string{i.IssueKey, i.Title, i.State, i.Priority, assignee}
+			return []string{i.IssueKey, i.Title, i.State, i.Priority, i.AssigneeName}
 		}),
 	)
+}
+
+// fillAssigneeName makes AssigneeName always displayable: "Unassigned" without
+// an assignee, or the actor ID when the daemon predates assignee_name.
+func fillAssigneeName(issues ...*proto.Issue) {
+	for _, i := range issues {
+		switch {
+		case i == nil || i.AssigneeName != "":
+		case i.AssigneeID != nil && *i.AssigneeID != "":
+			i.AssigneeName = *i.AssigneeID
+		default:
+			i.AssigneeName = "Unassigned"
+		}
+	}
 }
 
 func handleIssueGet(args []string, jsonOut bool) {
@@ -1198,6 +1211,10 @@ func handleIssueGet(args []string, jsonOut bool) {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
+	fillAssigneeName(result.Issue, result.Refs.Parent)
+	fillAssigneeName(result.Refs.Children...)
+	fillAssigneeName(result.Refs.Blocking...)
+	fillAssigneeName(result.Refs.BlockedBy...)
 
 	if jsonOut {
 		printJSON(result)
@@ -1210,6 +1227,7 @@ func handleIssueGet(args []string, jsonOut bool) {
 		"Title":    i.Title,
 		"State":    i.State,
 		"Priority": i.Priority,
+		"Assignee": i.AssigneeName,
 		"Project":  i.ProjectID,
 		"Version":  fmt.Sprintf("%d", i.Version),
 	})
@@ -1217,6 +1235,7 @@ func handleIssueGet(args []string, jsonOut bool) {
 
 const issueUpdateUsage = `usage: beart issue update <id> [--title=...] [--priority=urgent|high|medium|low|none] [--expected-version=N]
                           [--description=... | --description-stdin | --clear-description]
+                          [--assignee=<actor-id|handle> | --unassign]
        beart issue update <id> --state=...`
 
 // issueUpdateOpts holds parsed `issue update` flags. Pointer fields are nil
@@ -1228,6 +1247,8 @@ type issueUpdateOpts struct {
 	Priority         *string
 	Description      *string // --description, or "" for --clear-description
 	DescriptionStdin bool
+	Assignee         *string // actor ID or handle; resolved by the daemon
+	Unassign         bool
 	ExpectedVersion  int // 0 when omitted
 }
 
@@ -1248,6 +1269,8 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 	description := fs.String("description", "", "new description (empty clears)")
 	descriptionStdin := fs.Bool("description-stdin", false, "read description from stdin")
 	clearDescription := fs.Bool("clear-description", false, "clear the description")
+	assignee := fs.String("assignee", "", "assign to an actor ID or handle")
+	unassign := fs.Bool("unassign", false, "clear the assignee")
 	expectedVersion := fs.Int("expected-version", 0, "fail unless the issue is at this version")
 	if err := fs.Parse(args[1:]); err != nil {
 		return opts, err
@@ -1262,13 +1285,14 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 	// --flag=false is the same as omitting a boolean flag.
 	set["description-stdin"] = *descriptionStdin
 	set["clear-description"] = *clearDescription
+	set["unassign"] = *unassign
 
 	if set["state"] {
 		conflict := ""
 		if set["title"] || set["priority"] {
 			conflict = "--title or --priority"
 		} else {
-			for _, name := range []string{"description", "description-stdin", "clear-description", "expected-version"} {
+			for _, name := range []string{"description", "description-stdin", "clear-description", "assignee", "unassign", "expected-version"} {
 				if set[name] {
 					conflict = "--" + name
 					break
@@ -1295,6 +1319,16 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 	if descriptionFlags > 1 {
 		return opts, errors.New("--description, --description-stdin and --clear-description are mutually exclusive")
 	}
+	if set["assignee"] && set["unassign"] {
+		return opts, errors.New("--assignee and --unassign are mutually exclusive")
+	}
+	if set["assignee"] {
+		if strings.TrimSpace(*assignee) == "" {
+			return opts, errors.New("assignee cannot be empty (use --unassign to clear it)")
+		}
+		opts.Assignee = assignee
+	}
+	opts.Unassign = set["unassign"]
 	if set["expected-version"] {
 		if *expectedVersion < 1 {
 			return opts, errors.New("--expected-version must be >= 1")
@@ -1325,7 +1359,7 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 		opts.DescriptionStdin = true
 	}
 
-	if descriptionFlags == 0 && !set["title"] && !set["priority"] {
+	if descriptionFlags == 0 && !set["title"] && !set["priority"] && !set["assignee"] && !set["unassign"] {
 		return opts, errors.New("no fields to update")
 	}
 	return opts, nil
@@ -1372,11 +1406,17 @@ func formatIssueUpdateError(err error) string {
 	case errors.As(err, &rpcErr):
 		code, data = rpcErr.Code, rpcErr.Data
 	}
+	m, _ := data.(map[string]any)
+	if code == proto.CodeValidation {
+		if reason, _ := m["reason"].(string); reason != "" {
+			return fmt.Sprintf("validation error (%v): %s", m["field"], reason)
+		}
+	}
 	if code != proto.CodeConflict {
 		return fmt.Sprintf("%v", err)
 	}
 	const msg = "E_CONFLICT: version conflict"
-	if m, ok := data.(map[string]any); ok {
+	if m != nil {
 		switch v := m["current_version"].(type) {
 		case int:
 			return fmt.Sprintf("%s (current_version=%d)", msg, v)
@@ -1385,6 +1425,36 @@ func formatIssueUpdateError(err error) string {
 		}
 	}
 	return msg
+}
+
+type rpcCaller interface {
+	Call(ctx context.Context, method string, params, result any) error
+}
+
+// applyIssueUpdate sends the assignee change and/or the field update. They are
+// separate RPCs, so the assignee goes first: a bad assignee or stale version
+// then fails before anything changes. assigned reports whether the assignee
+// change was committed, including when the later field update fails.
+func applyIssueUpdate(ctx context.Context, c rpcCaller, opts issueUpdateOpts, params proto.IssueUpdateParams) (issue proto.Issue, assigned bool, err error) {
+	if opts.Assignee != nil || opts.Unassign {
+		if err := c.Call(ctx, proto.MethodIssueSetAssignee, proto.IssueSetAssigneeParams{
+			IssueID:         opts.ID,
+			ActorID:         opts.Assignee,
+			ExpectedVersion: opts.ExpectedVersion,
+		}, &issue); err != nil {
+			return issue, false, err
+		}
+		assigned = true
+		if params.Title == nil && params.Description == nil && params.Priority == nil {
+			return issue, assigned, nil
+		}
+		if opts.ExpectedVersion > 0 {
+			params.ExpectedVersion = issue.Version // the assignment bumped it
+		}
+	}
+	var updated proto.Issue
+	err = c.Call(ctx, proto.MethodIssueUpdate, params, &updated)
+	return updated, assigned, err
 }
 
 func handleIssueUpdate(args []string, jsonOut bool) {
@@ -1432,17 +1502,25 @@ func handleIssueUpdate(args []string, jsonOut bool) {
 		return
 	}
 
-	var result json.RawMessage
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if err := c.Call(ctx, proto.MethodIssueUpdate, params, &result); err != nil {
+	result, assigned, err := applyIssueUpdate(ctx, c, opts, params)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %s\n", formatIssueUpdateError(err))
+		if assigned {
+			fmt.Fprintln(os.Stderr, "note: the assignee was changed, but updating the other fields failed")
+		}
 		os.Exit(1)
 	}
+	fillAssigneeName(&result)
 
 	if jsonOut {
 		printJSON(result)
+		return
+	}
+	if assigned {
+		fmt.Printf("Issue %s updated (assignee: %s).\n", opts.ID, result.AssigneeName)
 		return
 	}
 	fmt.Printf("Issue %s updated.\n", opts.ID)

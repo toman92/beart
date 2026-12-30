@@ -963,6 +963,170 @@ func TestEndToEnd_MCPToolCall(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// Test: SetAssignee
+// ---------------------------------------------------------------------------
+
+func mustAddAgent(t *testing.T, cl *client.Client, name string) proto.AgentAddResult {
+	t.Helper()
+	var result proto.AgentAddResult
+	if err := cl.Call(context.Background(), proto.MethodAgentAdd, proto.AgentAddParams{Name: name}, &result); err != nil {
+		t.Fatalf("agent.add %s: %v", name, err)
+	}
+	return result
+}
+
+func setAssignee(cl *client.Client, issueID string, actor *string, expectedVersion int) (proto.Issue, error) {
+	var issue proto.Issue
+	err := cl.Call(context.Background(), proto.MethodIssueSetAssignee, proto.IssueSetAssigneeParams{
+		IssueID: issueID, ActorID: actor, ExpectedVersion: expectedVersion,
+	}, &issue)
+	return issue, err
+}
+
+// checkAssignee verifies the assignee through both issue.get and issue.list.
+// An empty wantID means unassigned.
+func checkAssignee(t *testing.T, cl *client.Client, issueID, wantID, wantName string) {
+	t.Helper()
+	issues := []proto.Issue{*mustGetIssue(t, cl, issueID)}
+	for _, i := range mustListIssues(t, cl, 50, "", false).Items {
+		if i.ID == issueID {
+			issues = append(issues, i)
+		}
+	}
+	if len(issues) != 2 {
+		t.Fatalf("issue %s missing from list", issueID)
+	}
+	for n, i := range issues {
+		source := []string{"get", "list"}[n]
+		gotID := ""
+		if i.AssigneeID != nil {
+			gotID = *i.AssigneeID
+		}
+		if gotID != wantID || i.AssigneeName != wantName {
+			t.Errorf("issue.%s assignee = (%q, %q), want (%q, %q)", source, gotID, i.AssigneeName, wantID, wantName)
+		}
+	}
+}
+
+func TestEndToEnd_SetAssignee(t *testing.T) {
+	td := setupTestDaemon(t)
+	cl := td.newClient(t)
+	issueID := mustCreateIssue(t, cl, mustCreateProject(t, cl, "ASG", "Assign"), "first")
+	bot := mustAddAgent(t, cl, "Séan-Bot")
+
+	checkAssignee(t, cl, issueID, "", "")
+
+	steps := []struct {
+		name     string
+		actor    *string
+		wantID   string
+		wantName string
+	}{
+		{"assign by ID", &td.userID, td.userID, "user"},
+		{"reassign by handle, ignoring case", strPtr("sÉAN-bot"), bot.ID, "Séan-Bot"},
+		{"reassign by uppercase ID", strPtr(strings.ToUpper(td.userID)), td.userID, "user"},
+		{"unassign", nil, "", ""},
+	}
+	for n, tc := range steps {
+		// Each step also passes the current version, which must be accepted.
+		issue, err := setAssignee(cl, issueID, tc.actor, n+1)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if issue.Version != n+2 || issue.AssigneeName != tc.wantName {
+			t.Errorf("%s: result version %d name %q, want %d %q", tc.name, issue.Version, issue.AssigneeName, n+2, tc.wantName)
+		}
+		checkAssignee(t, cl, issueID, tc.wantID, tc.wantName)
+	}
+}
+
+func TestEndToEnd_SetAssigneeErrors(t *testing.T) {
+	td := setupTestDaemon(t)
+	cl := td.newClient(t)
+	issueID := mustCreateIssue(t, cl, mustCreateProject(t, cl, "ASG", "Assign"), "first")
+
+	mustAddAgent(t, cl, "twin")
+	mustAddAgent(t, cl, "TWIN")
+	revoked := mustAddAgent(t, cl, "gone")
+	if err := cl.Call(context.Background(), proto.MethodAgentRevoke, proto.AgentRevokeParams{ID: revoked.ID}, nil); err != nil {
+		t.Fatalf("agent.revoke: %v", err)
+	}
+	if _, err := setAssignee(cl, issueID, &td.userID, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	missingID := core.NewUUIDv7()
+	for _, tc := range []struct{ name, actor, want string }{
+		{"unknown handle", "nobody", `unknown assignee "nobody"`},
+		{"unknown ID", missingID, fmt.Sprintf("unknown assignee %q", missingID)},
+		{"empty", "", "assignee cannot be empty"},
+		{"ambiguous handle", "Twin", `ambiguous assignee "Twin", use the actor ID`},
+		{"revoked by handle", "gone", `assignee "gone" is disabled or revoked`},
+		{"revoked by ID", revoked.ID, fmt.Sprintf("assignee %q is disabled or revoked", revoked.ID)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := setAssignee(cl, issueID, &tc.actor, 0)
+			var ce *client.ClientError
+			if !asErr(err, &ce) || ce.Code != proto.CodeValidation {
+				t.Fatalf("error = %v, want validation error", err)
+			}
+			data, _ := ce.Data.(map[string]any)
+			if data["reason"] != tc.want {
+				t.Errorf("reason = %v, want %q", data["reason"], tc.want)
+			}
+		})
+	}
+	for name, actor := range map[string]*string{"assign": &td.userID, "unassign": nil} {
+		t.Run(name+" version conflict", func(t *testing.T) {
+			_, err := setAssignee(cl, issueID, actor, 1)
+			var ce *client.ClientError
+			if !client.IsConflict(err) || !asErr(err, &ce) {
+				t.Fatalf("error = %v, want conflict", err)
+			}
+			if data, _ := ce.Data.(map[string]any); data["current_version"] != float64(2) {
+				t.Errorf("conflict data = %v, want current_version 2", ce.Data)
+			}
+		})
+	}
+
+	// No failed call may have changed the issue.
+	if v := mustGetIssue(t, cl, issueID).Version; v != 2 {
+		t.Errorf("version = %d, want 2", v)
+	}
+	checkAssignee(t, cl, issueID, td.userID, "user")
+}
+
+func TestEndToEnd_SetAssigneeAgentToken(t *testing.T) {
+	td := setupTestDaemon(t)
+	cl := td.newClient(t)
+	issueID := mustCreateIssue(t, cl, mustCreateProject(t, cl, "ASG", "Assign"), "first")
+	bot := mustAddAgent(t, cl, "devbot") // gets DefaultAgentCapabilities
+
+	agentCl, err := client.NewClient(td.socketPath, bot.Token)
+	if err != nil {
+		t.Fatalf("agent client: %v", err)
+	}
+	defer agentCl.Close()
+
+	if _, err := setAssignee(agentCl, issueID, &td.userID, 0); err != nil {
+		t.Fatalf("assign by ID: %v", err)
+	}
+	checkAssignee(t, agentCl, issueID, td.userID, "user")
+	if _, err := setAssignee(agentCl, issueID, strPtr("DevBot"), 0); err != nil {
+		t.Fatalf("assign by handle: %v", err)
+	}
+	checkAssignee(t, agentCl, issueID, bot.ID, "devbot")
+
+	for _, method := range []string{proto.MethodAgentList, proto.MethodUserList} {
+		err := agentCl.Call(context.Background(), method, struct{}{}, nil)
+		var ce *client.ClientError
+		if !asErr(err, &ce) || ce.Code != proto.CodeCapabilityDenied {
+			t.Errorf("%s error = %v, want capability denied", method, err)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
 

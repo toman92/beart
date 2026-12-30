@@ -124,7 +124,7 @@ beart issue list --project <id> --state in_progress
 beart issue list --assignee <id>
 beart issue list --json
 
-# Get a single issue (shows full detail + refs)
+# Get a single issue (shows the assignee's name or "Unassigned"; --json adds refs)
 beart issue get <issue-id>
 beart issue get ENG-104
 
@@ -139,6 +139,11 @@ beart issue update <issue-id> --clear-description                    # same as -
 # Only update if the issue is still at version 3 (otherwise E_CONFLICT, exit 1)
 beart issue update <issue-id> --title="New title" --expected-version=3
 
+# Assign to one actor, by actor ID or handle (the actor's name, case-insensitive)
+beart issue update <issue-id> --assignee=claude
+beart issue update <issue-id> --assignee=<actor-id> --expected-version=3
+beart issue update <issue-id> --unassign
+
 # Change state (triggers blocker check + rollups)
 beart issue state <issue-id> in_progress
 beart issue state <issue-id> done
@@ -152,6 +157,10 @@ beart issue restore <issue-id>
 # Reparent (move an issue under a different parent, or null for top-level)
 beart issue update <issue-id> --parent <new-parent-id>
 ```
+
+**Assignee**: each issue has at most one; `--assignee` replaces the current one. `--assignee` and `--unassign` are mutually exclusive, and neither combines with `--state`. The daemon resolves handles, so agent tokens can assign by handle without being able to list actors. An unknown, ambiguous (several actors share the name, including revoked ones: use the actor ID), or disabled/revoked assignee is an error (exit 1). When combined with other fields, the assignee is changed first, as a separate write: if the field update then fails, the assignee change stays and the CLI says so.
+
+`issue get` and `issue list` show the assignee's name, or `Unassigned`. With `--json` that is `assignee_name`, next to `assignee_id`, which is omitted when nobody is assigned.
 
 **States**: `backlog` → `todo` → `in_progress` → `review` → `done`
 
