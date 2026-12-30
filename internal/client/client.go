@@ -36,10 +36,6 @@ func NewClientDialProtocol(cfg DialConfig, token string, protocolVersion int) (*
 	return newClientDial(cfg, token, protocolVersion)
 }
 
-func newClient(socketPath string, token string, protocolVersion int) (*Client, error) {
-	return newClientDial(DefaultUnixDialConfig(socketPath), token, protocolVersion)
-}
-
 func newClientDial(cfg DialConfig, token string, protocolVersion int) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRequestTimeout)
 	defer cancel()
@@ -51,7 +47,7 @@ func newClientDial(cfg DialConfig, token string, protocolVersion int) (*Client, 
 
 	sess, err := handshake(ctx, c, token, protocolVersion)
 	if err != nil {
-		c.Close()
+		_ = c.Close()
 		return nil, fmt.Errorf("handshake: %w", err)
 	}
 

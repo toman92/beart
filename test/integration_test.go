@@ -183,16 +183,6 @@ func (td *testDaemon) newClient(t *testing.T) *client.Client {
 	return cl
 }
 
-func (td *testDaemon) newClientWithToken(t *testing.T, token string) *client.Client {
-	t.Helper()
-	cl, err := client.NewClient(td.socketPath, token)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	t.Cleanup(func() { cl.Close() })
-	return cl
-}
-
 // ---------------------------------------------------------------------------
 // Test helpers
 // ---------------------------------------------------------------------------

@@ -904,7 +904,7 @@ func (s *Store) GetActorByToken(q Querier, tokenHash string) (*proto.Actor, erro
 	if err != nil {
 		return nil, err
 	}
-	json.Unmarshal([]byte(caps), &a.Capabilities)
+	_ = json.Unmarshal([]byte(caps), &a.Capabilities)
 	return &a, nil
 }
 
@@ -917,7 +917,7 @@ func (s *Store) GetActor(q Querier, id string) (*proto.Actor, error) {
 	if err != nil {
 		return nil, err
 	}
-	json.Unmarshal([]byte(caps), &a.Capabilities)
+	_ = json.Unmarshal([]byte(caps), &a.Capabilities)
 	return &a, nil
 }
 
@@ -948,7 +948,7 @@ func (s *Store) ListActors(q Querier, limit int) ([]*proto.Actor, error) {
 		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &caps, &a.Enabled); err != nil {
 			return nil, err
 		}
-		json.Unmarshal([]byte(caps), &a.Capabilities)
+		_ = json.Unmarshal([]byte(caps), &a.Capabilities)
 		actors = append(actors, &a)
 	}
 	return actors, rows.Err()

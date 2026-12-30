@@ -14,13 +14,13 @@ import (
 )
 
 type mockServer struct {
-	t            *testing.T
-	listener     net.Listener
-	connected    chan struct{}
-	done         chan struct{}
-	handler      func(method string, params json.RawMessage) (any, *proto.RPCError)
-	authFail     bool
-	authDelay    time.Duration
+	t         *testing.T
+	listener  net.Listener
+	connected chan struct{}
+	done      chan struct{}
+	handler   func(method string, params json.RawMessage) (any, *proto.RPCError)
+	authFail  bool
+	authDelay time.Duration
 }
 
 func newMockServer(t *testing.T) (*mockServer, string) {
@@ -143,15 +143,6 @@ func (ms *mockServer) handleConnection(conn net.Conn) {
 		respRaw, _ := json.Marshal(resp)
 		proto.WriteFrame(r, respRaw)
 	}
-}
-
-func (ms *mockServer) stop() {
-	ms.listener.Close()
-	<-ms.done
-}
-
-func (ms *mockServer) waitForConnection() {
-	<-ms.connected
 }
 
 func TestNewClient_Success(t *testing.T) {
@@ -328,10 +319,10 @@ func TestConcurrentCalls(t *testing.T) {
 
 func TestErrorMapping(t *testing.T) {
 	tests := []struct {
-		name       string
-		code       int
-		wantErr    error
-		checkFunc  func(error) bool
+		name      string
+		code      int
+		wantErr   error
+		checkFunc func(error) bool
 	}{
 		{"internal", proto.CodeInternal, ErrCapabilityDenied, nil},
 		{"capability_denied", proto.CodeCapabilityDenied, ErrCapabilityDenied, IsCapabilityDenied},
@@ -658,5 +649,3 @@ func TestMain(m *testing.M) {
 
 	os.Exit(code)
 }
-
-

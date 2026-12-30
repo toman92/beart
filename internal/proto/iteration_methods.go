@@ -9,12 +9,12 @@ type IterationCreateParams struct {
 }
 
 type IterationUpdateParams struct {
-	IterationID      string  `json:"iteration_id"`
-	Name             *string `json:"name,omitempty"`
-	StartDate        *string `json:"start_date,omitempty"`
-	EndDate          *string `json:"end_date,omitempty"`
-	ExpectedVersion  int     `json:"expected_version,omitempty"`
-	IdempotencyKey   string  `json:"idempotency_key,omitempty"`
+	IterationID     string  `json:"iteration_id"`
+	Name            *string `json:"name,omitempty"`
+	StartDate       *string `json:"start_date,omitempty"`
+	EndDate         *string `json:"end_date,omitempty"`
+	ExpectedVersion int     `json:"expected_version,omitempty"`
+	IdempotencyKey  string  `json:"idempotency_key,omitempty"`
 }
 
 type IterationListParams struct {

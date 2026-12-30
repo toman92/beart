@@ -2,7 +2,6 @@ package ipc
 
 import (
 	"encoding/json"
-	"strings"
 	"sync"
 
 	"github.com/toman92/beart/internal/proto"
@@ -40,52 +39,6 @@ func (sm *subManager) remove(id string) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	delete(sm.subs, id)
-}
-
-func (sm *subManager) matchingSubs(event proto.Notification) int {
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
-	if len(sm.subs) == 0 {
-		return 0
-	}
-	count := 0
-	for _, sub := range sm.subs {
-		if eventMatches(event, sub.filter) {
-			count++
-		}
-	}
-	return count
-}
-
-func eventMatches(event proto.Notification, filter proto.SubscribeFilter) bool {
-	if len(filter.EventTypes) > 0 {
-		matched := false
-		for _, et := range filter.EventTypes {
-			if et == event.Method {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
-	}
-	if filter.ProjectID != "" {
-		var raw map[string]json.RawMessage
-		if err := json.Unmarshal(event.Params, &raw); err != nil {
-			return false
-		}
-		if pid, ok := raw["project_id"]; ok {
-			var projectID string
-			if err := json.Unmarshal(pid, &projectID); err != nil {
-				return false
-			}
-			if projectID != filter.ProjectID {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (sm *subManager) enqueue(notif proto.Notification) {
@@ -206,7 +159,7 @@ func (c *connection) flushNotify() {
 		if err != nil {
 			continue
 		}
-		c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
+		_ = c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
 		if err := proto.WriteFrame(c.conn, data); err != nil {
 			return
 		}
@@ -217,18 +170,4 @@ func (c *connection) flushNotify() {
 		default:
 		}
 	}
-}
-
-func eventMethodMatches(filter []string, method string) bool {
-	for _, f := range filter {
-		if strings.HasSuffix(f, ".*") {
-			prefix := f[:len(f)-1]
-			if strings.HasPrefix(method, prefix) {
-				return true
-			}
-		} else if f == method {
-			return true
-		}
-	}
-	return false
 }

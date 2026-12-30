@@ -38,12 +38,6 @@ func (h *mockHandler) Handle(ctx context.Context, rc proto.RequestContext, req p
 	return json.RawMessage(`{}`), nil
 }
 
-func (h *mockHandler) setResult(method string, fn func(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError)) {
-	h.mu.Lock()
-	h.results[method] = fn
-	h.mu.Unlock()
-}
-
 func testValidator(actors map[string]proto.Actor) TokenValidator {
 	return func(ctx context.Context, tokenHash string) (proto.Actor, error) {
 		a, ok := actors[tokenHash]

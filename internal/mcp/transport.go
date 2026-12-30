@@ -45,7 +45,7 @@ type Transport struct {
 func NewTransport() *Transport {
 	writers := []io.Writer{os.Stderr}
 	if path := os.Getenv("BEART_MCP_LOG"); path != "" {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) // #nosec G703,G304 -- path is chosen by the local operator or process config
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[beart-mcp] warning: cannot open BEART_MCP_LOG %q: %v\n", path, err)
 		} else {

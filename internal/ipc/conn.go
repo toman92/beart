@@ -123,7 +123,7 @@ func (c *connection) handle() {
 		default:
 		}
 
-		c.conn.SetReadDeadline(timeNow().Add(c.server.limits.IdleTimeout))
+		_ = c.conn.SetReadDeadline(timeNow().Add(c.server.limits.IdleTimeout))
 		frame, err := proto.ReadFrame(c.reader)
 		if err != nil {
 			return
@@ -223,7 +223,7 @@ func (c *connection) writeLoop() {
 		case <-c.ctx.Done():
 			return
 		case item := <-c.writeCh:
-			c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
+			_ = c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
 			if err := proto.WriteFrame(c.conn, item.data); err != nil {
 				return
 			}
@@ -240,14 +240,9 @@ func (c *connection) sendErrorAndClose(id json.RawMessage, rpcErr *proto.RPCErro
 		c.cancel()
 		return
 	}
-	c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
-	proto.WriteFrame(c.conn, data)
+	_ = c.conn.SetWriteDeadline(timeNow().Add(writeDeadline))
+	_ = proto.WriteFrame(c.conn, data)
 	c.cancel()
-}
-
-func (c *connection) close() {
-	c.cancel()
-	c.conn.Close()
 }
 
 func (s *Server) nextSubID() string {

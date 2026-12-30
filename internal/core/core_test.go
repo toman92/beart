@@ -448,15 +448,15 @@ func TestCanonicalJSON(t *testing.T) {
 	oldVal := "backlog"
 	newVal := "in_progress"
 	act := &canonicalActivity{
-		ID: "01916d52-3e8a-7e2a-bc4f-9a2b1c3d4e5f",
-		IssueID: strPtr("01916d52-3e8a-7e2a-bc4f-9a2b1c3d4e5f"),
-		ActorID: "actor-1",
-		Scope: "issue",
-		EventType: "update_state",
+		ID:           "01916d52-3e8a-7e2a-bc4f-9a2b1c3d4e5f",
+		IssueID:      strPtr("01916d52-3e8a-7e2a-bc4f-9a2b1c3d4e5f"),
+		ActorID:      "actor-1",
+		Scope:        "issue",
+		EventType:    "update_state",
 		FieldChanged: "state",
-		OldValue: &oldVal,
-		NewValue: &newVal,
-		CreatedAt: now,
+		OldValue:     &oldVal,
+		NewValue:     &newVal,
+		CreatedAt:    now,
 	}
 	canon, err := canonicalJSON(act)
 	if err != nil {
@@ -538,15 +538,15 @@ func newTestProject(t *testing.T, db *sql.DB, store *Store, identifier string) s
 	id := NewUUIDv7()
 	now := NowMS()
 	project := &proto.Project{
-		ID:                  id,
-		Name:                "Test " + identifier,
-		Identifier:          identifier,
-		Description:         "",
-		AutoCompleteParent:  "review",
-		AutoReopenParent:    true,
-		Version:             1,
-		CreatedAt:           now,
-		UpdatedAt:           now,
+		ID:                 id,
+		Name:               "Test " + identifier,
+		Identifier:         identifier,
+		Description:        "",
+		AutoCompleteParent: "review",
+		AutoReopenParent:   true,
+		Version:            1,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	if err := store.CreateProject(db, project); err != nil {
 		t.Fatalf("CreateProject: %v", err)

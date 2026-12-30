@@ -8,9 +8,9 @@ const (
 )
 
 type Actor struct {
-	ID           string         `json:"id"`
-	Name         string         `json:"name"`
-	Kind         ActorKind      `json:"kind"`
-	Capabilities CapabilitySet  `json:"capabilities"`
-	Enabled      bool           `json:"enabled"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Kind         ActorKind     `json:"kind"`
+	Capabilities CapabilitySet `json:"capabilities"`
+	Enabled      bool          `json:"enabled"`
 }

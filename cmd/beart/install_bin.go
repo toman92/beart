@@ -12,7 +12,7 @@ import (
 // Unlinking dest first lets running processes keep the old inode; new invocations
 // use the new file at the same path.
 func installBinary(src, dest string) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return fmt.Errorf("open %s: %w", src, err)
 	}
@@ -27,7 +27,7 @@ func installBinary(src, dest string) error {
 	}
 
 	destDir := filepath.Dir(dest)
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
 		return fmt.Errorf("mkdir %s: %w", destDir, err)
 	}
 
@@ -39,12 +39,12 @@ func installBinary(src, dest string) error {
 	cleanup := func() { _ = os.Remove(tmpPath) }
 
 	if _, err := io.Copy(tmp, in); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		cleanup()
 		return fmt.Errorf("copy to temp: %w", err)
 	}
-	if err := tmp.Chmod(0o700); err != nil {
-		tmp.Close()
+	if err := tmp.Chmod(0o700); err != nil { // #nosec G302 -- installed binaries need the execute bit
+		_ = tmp.Close()
 		cleanup()
 		return err
 	}

@@ -411,9 +411,8 @@ impl App {
     }
 
     pub fn fetch_projects(&mut self) -> Result<()> {
-        let result: proto::PageResponse<proto::Project> = self
-            .client
-            .call_typed(proto::METHOD_PROJECT_LIST, None)?;
+        let result: proto::PageResponse<proto::Project> =
+            self.client.call_typed(proto::METHOD_PROJECT_LIST, None)?;
         self.projects = result.items;
         Ok(())
     }
@@ -434,11 +433,7 @@ impl App {
             self.loading = true;
         }
 
-        let cursor = if reset {
-            None
-        } else {
-            self.pagination.clone()
-        };
+        let cursor = if reset { None } else { self.pagination.clone() };
         let filter = build_filter_from_quick(&self.quick_filters);
         const ISSUE_PAGE_SIZE: i32 = 50;
         let params = proto::IssueListParams {
@@ -638,7 +633,8 @@ impl App {
         if !reset {
             // Preserve list offset when appending; load_more_activities sets offset for new pages.
         } else {
-            self.activity_list_state = ListState::default().with_selected(Some(self.activity_selected));
+            self.activity_list_state =
+                ListState::default().with_selected(Some(self.activity_selected));
         }
 
         self.activity_loading = false;
@@ -689,7 +685,8 @@ impl App {
             .activity_selected
             .saturating_add(1)
             .min(self.detail_activities.len().saturating_sub(1));
-        self.activity_list_state.select(Some(self.activity_selected));
+        self.activity_list_state
+            .select(Some(self.activity_selected));
     }
 
     pub fn board_states() -> [&'static str; BOARD_COLUMN_COUNT] {
@@ -730,7 +727,9 @@ impl App {
         self.view = View::Board;
         self.focus = FocusPane::Board;
         self.board_detail_open = false;
-        self.set_status("Board — h/l column · {/} move issue · j/k scroll · s state · Enter detail".into());
+        self.set_status(
+            "Board — h/l column · {/} move issue · j/k scroll · s state · Enter detail".into(),
+        );
         self.apply_filter_and_refetch();
         self.sync_board_selection();
     }
@@ -781,8 +780,8 @@ impl App {
     }
 
     pub fn board_shift_column(&mut self, delta: i32) {
-        let new_col = (self.board_column as i32 + delta)
-            .clamp(0, BOARD_COLUMN_COUNT as i32 - 1) as usize;
+        let new_col =
+            (self.board_column as i32 + delta).clamp(0, BOARD_COLUMN_COUNT as i32 - 1) as usize;
         if new_col == self.board_column {
             return;
         }
@@ -790,9 +789,7 @@ impl App {
         let state_name = Self::board_state_for_column(new_col);
         let count = self.board_col_count(new_col);
         if count > 0 {
-            let row = self
-                .board_selected[new_col]
-                .min(count.saturating_sub(1));
+            let row = self.board_selected[new_col].min(count.saturating_sub(1));
             self.select_board_issue(new_col, row);
             self.set_status(format!("Column: {state_name} ({count} issues)"));
         } else {
@@ -984,7 +981,11 @@ impl App {
         if field == "state_importance" {
             self.issue_sort_desc = false;
         }
-        self.set_status(format!("Sort: {} {}", field, if self.issue_sort_desc { "desc" } else { "asc" }));
+        self.set_status(format!(
+            "Sort: {} {}",
+            field,
+            if self.issue_sort_desc { "desc" } else { "asc" }
+        ));
         self.apply_filter_and_refetch();
     }
 
@@ -1114,7 +1115,8 @@ impl App {
     }
 
     pub fn detail_scroll_max(&self) -> usize {
-        self.detail_total_lines.saturating_sub(self.detail_visible_lines)
+        self.detail_total_lines
+            .saturating_sub(self.detail_visible_lines)
     }
 
     pub fn detail_scroll_down(&mut self) {
@@ -1320,8 +1322,7 @@ impl App {
                                     self.handle_client_error("refresh issues", e);
                                     return;
                                 }
-                                if let Some(idx) =
-                                    self.issues.iter().position(|i| i.id == issue.id)
+                                if let Some(idx) = self.issues.iter().position(|i| i.id == issue.id)
                                 {
                                     self.select_issue(idx);
                                 }
@@ -1623,11 +1624,7 @@ impl App {
         let result: proto::PageResponse<proto::AgentResult> = self
             .client
             .call_typed(proto::METHOD_AGENT_LIST, Some(params_value))?;
-        self.actors = result
-            .items
-            .into_iter()
-            .map(|a| (a.id, a.name))
-            .collect();
+        self.actors = result.items.into_iter().map(|a| (a.id, a.name)).collect();
         Ok(())
     }
 
@@ -1896,11 +1893,8 @@ impl App {
 
         let project_id = self.resolve_current_project_id();
         let today = Utc::now().date_naive();
-        let in_project = |i: &proto::Iteration| {
-            project_id
-                .as_ref()
-                .is_none_or(|pid| i.project_id == *pid)
-        };
+        let in_project =
+            |i: &proto::Iteration| project_id.as_ref().is_none_or(|pid| i.project_id == *pid);
 
         if let Some(active) = self
             .iterations
@@ -2168,9 +2162,16 @@ impl App {
         let method = &env.notification.method;
         crate::log::info(format!("notification {method}"));
         match method.as_str() {
-            "issue.created" | "issue.updated" | "issue.state_changed" | "issue.deleted"
-            | "issue.restored" | "dependency.added" | "dependency.removed" | "comment.added"
-            | "comment.updated" | "comment.deleted" => {
+            "issue.created"
+            | "issue.updated"
+            | "issue.state_changed"
+            | "issue.deleted"
+            | "issue.restored"
+            | "dependency.added"
+            | "dependency.removed"
+            | "comment.added"
+            | "comment.updated"
+            | "comment.deleted" => {
                 if self.connection_lost {
                     return;
                 }
@@ -2244,10 +2245,7 @@ fn next_issue_state(current: &str, reverse: bool, forbid_done_to_backlog: bool) 
         proto::STATE_REVIEW,
         proto::STATE_DONE,
     ];
-    let idx = ORDER
-        .iter()
-        .position(|s| *s == current)
-        .unwrap_or(1);
+    let idx = ORDER.iter().position(|s| *s == current).unwrap_or(1);
     if !reverse {
         let mut next_idx = (idx + 1) % ORDER.len();
         // Daemon forbids done→backlog by default; skip backlog and reopen via todo.
@@ -2263,11 +2261,7 @@ fn next_issue_state(current: &str, reverse: bool, forbid_done_to_backlog: bool) 
     }
 }
 
-fn format_state_update_error(
-    err: &proto::RPCError,
-    issue: &proto::Issue,
-    target: &str,
-) -> String {
+fn format_state_update_error(err: &proto::RPCError, issue: &proto::Issue, target: &str) -> String {
     if err.code == proto::CODE_STATE_TRANSITION_INVALID {
         if issue.state == proto::STATE_DONE && target == proto::STATE_BACKLOG {
             return format!(
@@ -2280,7 +2274,10 @@ fn format_state_update_error(
             issue.issue_key, issue.state, target
         );
     }
-    format!("Failed to update {} state: {}", issue.issue_key, err.message)
+    format!(
+        "Failed to update {} state: {}",
+        issue.issue_key, err.message
+    )
 }
 
 fn build_filter_from_quick(qf: &QuickFilter) -> Option<proto::Filter> {
