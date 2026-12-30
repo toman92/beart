@@ -59,14 +59,16 @@ const (
 	MethodAuditVerify         = "audit.verify"
 	MethodAuditListActivities = "audit.list_activities"
 
-	MethodAgentAdd    = "agent.add"
-	MethodAgentList   = "agent.list"
-	MethodAgentRevoke = "agent.revoke"
-	MethodAgentUpdate = "agent.update"
+	MethodAgentAdd         = "agent.add"
+	MethodAgentList        = "agent.list"
+	MethodAgentRevoke      = "agent.revoke"
+	MethodAgentUpdate      = "agent.update"
+	MethodAgentRotateToken = "agent.rotate_token"
 
-	MethodUserAdd    = "user.add"
-	MethodUserList   = "user.list"
-	MethodUserRevoke = "user.revoke"
+	MethodUserAdd         = "user.add"
+	MethodUserList        = "user.list"
+	MethodUserRevoke      = "user.revoke"
+	MethodUserRotateToken = "user.rotate_token"
 )
 
 const (

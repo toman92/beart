@@ -127,10 +127,12 @@ Agent management:
   agent add <name> [--caps json]    Mint agent token (printed once)
   agent list                         List actors (redacted tokens)
   agent revoke <id>                  Disable an agent
+  agent rotate-token <id>            Replace an agent's token (printed once)
   agent upgrade-caps [--all|<id>]  Reset agent(s) to current default capabilities
   user add <name> [--caps json]      Mint human user token (server multi-human)
   user list                          List human users
   user revoke <id>                   Disable a human user
+  user rotate-token <id>             Replace a human user's token (printed once)
 
 Audit:
   audit verify                       Verify HMAC chain (exit 0/1/2)
@@ -512,7 +514,7 @@ func handleRestore(args []string, jsonOut bool) {
 
 func handleAgent(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart agent add|list|revoke|upgrade-caps")
+		fmt.Fprintln(os.Stderr, "usage: beart agent add|list|revoke|rotate-token|upgrade-caps")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -522,6 +524,8 @@ func handleAgent(args []string, jsonOut bool) {
 		handleAgentList(args[1:], jsonOut)
 	case "revoke":
 		handleAgentRevoke(args[1:], jsonOut)
+	case "rotate-token":
+		handleRotateToken(args[1:], jsonOut, proto.ActorKindAgent)
 	case "upgrade-caps":
 		handleAgentUpgradeCaps(args[1:], jsonOut)
 	default:
@@ -643,7 +647,7 @@ func handleAgentRevoke(args []string, jsonOut bool) {
 
 func handleUser(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart user add|list|revoke")
+		fmt.Fprintln(os.Stderr, "usage: beart user add|list|revoke|rotate-token")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -653,12 +657,15 @@ func handleUser(args []string, jsonOut bool) {
 		handleUserList(args[1:], jsonOut)
 	case "revoke":
 		handleUserRevoke(args[1:], jsonOut)
+	case "rotate-token":
+		handleRotateToken(args[1:], jsonOut, proto.ActorKindUser)
 	case "--help", "-h", "help":
 		fmt.Println(`Usage: beart user <command>
 
   add <name> [--caps json]   Mint human user token (server multi-human)
   list                       List human users
   revoke <id>                Disable a human user
+  rotate-token <id>          Replace a human user's token (printed once)
 
 Requires BEART_REMOTE against beart-server with a bootstrap-user (or admin) token.
 OIDC/IdP is follow-on (BRT-108). See docs/self-host.md`)
@@ -778,6 +785,60 @@ func handleUserRevoke(args []string, jsonOut bool) {
 		return
 	}
 	fmt.Printf("User %s revoked.\n", id)
+}
+
+func handleRotateToken(args []string, jsonOut bool, kind proto.ActorKind) {
+	if len(args) < 1 {
+		fmt.Fprintf(os.Stderr, "usage: beart %s rotate-token <id>\n", kind)
+		os.Exit(2)
+	}
+
+	c, err := connectDaemon()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	result, err := rotateToken(ctx, c, kind, args[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if jsonOut {
+		printJSON(result)
+		return
+	}
+	printRotatedToken(os.Stdout, result, result.ID == c.Actor().ID)
+}
+
+func rotateToken(ctx context.Context, c rpcCaller, kind proto.ActorKind, id string) (result proto.RotateTokenResult, err error) {
+	method := proto.MethodAgentRotateToken
+	if kind == proto.ActorKindUser {
+		method = proto.MethodUserRotateToken
+	}
+	err = c.Call(ctx, method, proto.RotateTokenParams{ID: id}, &result)
+	return result, err
+}
+
+// printRotatedToken prints the new token once. self means the caller rotated
+// the token this CLI is using, so its own credentials are now stale.
+func printRotatedToken(w io.Writer, result proto.RotateTokenResult, self bool) {
+	label := "Agent"
+	if result.Kind == proto.ActorKindUser {
+		label = "User"
+	}
+	fmt.Fprintf(w, "%s %q token rotated (ID: %s)\n", label, result.Name, result.ID)
+	fmt.Fprintf(w, "Token: %s\n", result.Token)
+	fmt.Fprintln(w, "WARNING: This token will NOT be shown again. Store it securely.")
+	fmt.Fprintln(w, "The previous token is now invalid.")
+	if self {
+		fmt.Fprintln(w, "You rotated the token this CLI uses: update BEART_AGENT_TOKEN or security.user_token in config.toml before the next command.")
+	}
 }
 
 func handleAgentUpgradeCaps(args []string, jsonOut bool) {

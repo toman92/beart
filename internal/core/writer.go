@@ -233,10 +233,14 @@ func (w *Writer) execute(tx *sql.Tx, method string, params json.RawMessage, acto
 		return w.execAgentCreate(tx, params, actorID)
 	case proto.MethodAgentRevoke:
 		return w.execAgentRevoke(tx, params, actorID)
+	case proto.MethodAgentRotateToken:
+		return w.execAgentRotateToken(tx, params, actorID)
 	case proto.MethodUserAdd:
 		return w.execUserCreate(tx, params, actorID)
 	case proto.MethodUserRevoke:
 		return w.execUserRevoke(tx, params, actorID)
+	case proto.MethodUserRotateToken:
+		return w.execUserRotateToken(tx, params, actorID)
 	default:
 		return nil, proto.NewError(-32601, "Method not found", nil)
 	}
@@ -1567,6 +1571,57 @@ func (w *Writer) execActorCreate(tx *sql.Tx, params json.RawMessage, actorID, de
 		return nil, rpcErr
 	}
 	return reply(map[string]bool{"success": true})
+}
+
+func (w *Writer) execAgentRotateToken(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
+	return w.execActorRotateToken(tx, params, actorID, proto.ActorKindAgent, "agent_token_rotated")
+}
+
+func (w *Writer) execUserRotateToken(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {
+	return w.execActorRotateToken(tx, params, actorID, proto.ActorKindUser, "human_token_rotated")
+}
+
+type rotateTokenPayload struct {
+	ID        string `json:"id"`
+	TokenHash string `json:"token_hash"`
+}
+
+// execActorRotateToken replaces the token hash of an enabled actor of the given
+// kind. Its result leaves Token empty: the writer only ever sees the hash.
+func (w *Writer) execActorRotateToken(tx *sql.Tx, params json.RawMessage, actorID string, kind proto.ActorKind, eventType string) (json.RawMessage, *proto.RPCError) {
+	var p rotateTokenPayload
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	actor, err := w.store.GetActor(tx, p.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, proto.ErrNotFound(string(kind), p.ID)
+	}
+	if err != nil {
+		return nil, toRPC(err)
+	}
+	if actor.Kind != kind {
+		return nil, proto.ErrValidation("id", fmt.Sprintf("actor is not of kind %q", kind))
+	}
+	if !actor.Enabled {
+		return nil, proto.ErrValidation("id", "actor is disabled or revoked")
+	}
+	if err := w.store.RotateActorToken(tx, actor.ID, p.TokenHash); err != nil {
+		return nil, toRPC(err)
+	}
+	now := NowMS()
+	act := &proto.Activity{
+		ID:        NewUUIDv7(),
+		IssueID:   nil,
+		ActorID:   actorID,
+		Scope:     "system",
+		EventType: eventType,
+		CreatedAt: now,
+	}
+	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return reply(proto.RotateTokenResult{ID: actor.ID, Name: actor.Name, Kind: actor.Kind})
 }
 
 func (w *Writer) execAgentRevoke(tx *sql.Tx, params json.RawMessage, actorID string) (json.RawMessage, *proto.RPCError) {

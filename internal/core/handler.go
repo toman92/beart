@@ -108,12 +108,16 @@ func (h *CoreHandler) Handle(ctx context.Context, rc proto.RequestContext, req p
 		return h.handleAgentRevoke(ctx, rc, req)
 	case proto.MethodAgentUpdate:
 		return h.handleAgentUpdate(ctx, rc, req)
+	case proto.MethodAgentRotateToken:
+		return h.handleRotateToken(ctx, rc, req)
 	case proto.MethodUserAdd:
 		return h.handleUserAdd(ctx, rc, req)
 	case proto.MethodUserList:
 		return h.handleUserList(ctx, rc, req)
 	case proto.MethodUserRevoke:
 		return h.handleUserRevoke(ctx, rc, req)
+	case proto.MethodUserRotateToken:
+		return h.handleRotateToken(ctx, rc, req)
 	default:
 		return nil, proto.NewError(-32601, "Method not found: "+req.Method, nil)
 	}
@@ -434,6 +438,16 @@ func (h *CoreHandler) handleAuditListActivities(ctx context.Context, rc proto.Re
 	})
 }
 
+// newActorToken generates a bearer token and the hash stored for it.
+func newActorToken() (token, tokenHash string, rpcErr *proto.RPCError) {
+	tokenKey := make([]byte, 32)
+	if _, err := rand.Read(tokenKey); err != nil {
+		return "", "", proto.ErrInternal("failed to generate token")
+	}
+	token = "bt_" + base64.RawURLEncoding.EncodeToString(tokenKey)
+	return token, fmt.Sprintf("%x", sha256.Sum256([]byte(token))), nil
+}
+
 func (h *CoreHandler) handleAgentAdd(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.AgentAddParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -442,12 +456,10 @@ func (h *CoreHandler) handleAgentAdd(ctx context.Context, rc proto.RequestContex
 	if params.Name == "" {
 		return nil, proto.ErrValidation("name", "required")
 	}
-	tokenKey := make([]byte, 32)
-	if _, err := rand.Read(tokenKey); err != nil {
-		return nil, proto.ErrInternal("failed to generate token")
+	token, tokenHash, rpcErr := newActorToken()
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
-	token := "bt_" + base64.RawURLEncoding.EncodeToString(tokenKey)
-	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
 
 	id := NewUUIDv7()
 	caps := proto.DefaultAgentCapabilities()
@@ -550,12 +562,10 @@ func (h *CoreHandler) handleUserAdd(ctx context.Context, rc proto.RequestContext
 	if params.Name == "" {
 		return nil, proto.ErrValidation("name", "required")
 	}
-	tokenKey := make([]byte, 32)
-	if _, err := rand.Read(tokenKey); err != nil {
-		return nil, proto.ErrInternal("failed to generate token")
+	token, tokenHash, rpcErr := newActorToken()
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
-	token := "bt_" + base64.RawURLEncoding.EncodeToString(tokenKey)
-	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
 
 	id := NewUUIDv7()
 	caps := proto.DefaultHumanCapabilities()
@@ -610,6 +620,35 @@ func (h *CoreHandler) handleUserList(ctx context.Context, rc proto.RequestContex
 	return reply(proto.PageResponse[proto.UserResult]{
 		Items: results,
 	})
+}
+
+// handleRotateToken serves user.rotate_token and agent.rotate_token. Only the
+// hash goes to the writer; the token itself exists only in this reply.
+func (h *CoreHandler) handleRotateToken(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
+	var params proto.RotateTokenParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, proto.ErrValidation("params", "invalid JSON")
+	}
+	if params.ID == "" {
+		return nil, proto.ErrValidation("id", "required")
+	}
+	token, tokenHash, rpcErr := newActorToken()
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	payload, _ := json.Marshal(rotateTokenPayload{ID: params.ID, TokenHash: tokenHash})
+	wr := proto.NewWriteRequest(req.Method, payload, rc.Actor.ID)
+	h.writer.Submit(wr)
+	written := <-wr.Result
+	if written.Error != nil {
+		return nil, written.Error
+	}
+	var result proto.RotateTokenResult
+	if err := json.Unmarshal(written.Data, &result); err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	result.Token = token
+	return reply(result)
 }
 
 func (h *CoreHandler) handleUserRevoke(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {

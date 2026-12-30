@@ -31,6 +31,12 @@ scope.** Real threats, in priority:
   hash is fine; no Argon2 needed). Format: `bt_<base64url(32 bytes)>`.
 - **Revocation**: `agent revoke <id>` sets `actors.enabled = 0` (never deletes the row,
   preserving attribution — D-29) + emits an `agent_revoked` system event.
+- **Rotation**: `agent rotate-token <id>` / `user rotate-token <id>` replaces the token of
+  an enabled actor and prints the new one **once**. The actor keeps its id, name and
+  capabilities; the old token stops working immediately (open sessions fail on their next
+  request). Emits an `agent_token_rotated` / `human_token_rotated` system event, which
+  never contains the token or its hash. Revoked actors cannot be rotated. If you rotate
+  the token your own CLI/TUI uses, update `config.toml` or `BEART_AGENT_TOKEN` yourself.
 - **Boundary**: UDS 0600 + OS user is the only real authentication boundary; agent
   identity is self-declared/informational (a local user trusts their own processes).
   Roadmap: stronger per-agent real auth.

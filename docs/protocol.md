@@ -227,7 +227,8 @@ method **prefix** (see `security.md`).
 - `comment.*`: `add`, `update`, `delete`, `list`, `get`
 - `search.*`: `issues`
 - `audit.*`: `verify`, `list_activities`
-- `agent.*` (user-only): `add`, `list`, `revoke`, `update` (caps)
+- `agent.*` (user-only): `add`, `list`, `revoke`, `update` (caps), `rotate_token`
+- `user.*` (user-only): `add`, `list`, `revoke`, `rotate_token`
 
 All list methods use the pagination envelope; all write methods accept
 `expected_version` + `idempotency_key` where applicable.
