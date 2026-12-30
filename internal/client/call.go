@@ -23,6 +23,7 @@ type caller struct {
 	mu      sync.Mutex
 	pending map[string]*pendingCall
 	nextID  atomic.Int64
+	closed  atomic.Bool
 }
 
 func newCaller() *caller {
@@ -62,7 +63,28 @@ func (cl *caller) dispatchResponse(resp proto.Response) {
 	}
 }
 
+func (cl *caller) failAll(err error) {
+	cl.closed.Store(true)
+	cl.mu.Lock()
+	pending := cl.pending
+	cl.pending = make(map[string]*pendingCall)
+	cl.mu.Unlock()
+	if err == nil {
+		err = ErrClientDead
+	}
+	for _, pc := range pending {
+		select {
+		case pc.ch <- callResult{err: err}:
+		default:
+		}
+	}
+}
+
 func (cl *caller) call(ctx context.Context, c *conn, method string, params any) (proto.Response, error) {
+	if cl.closed.Load() {
+		return proto.Response{}, ErrClientDead
+	}
+
 	var paramsRaw json.RawMessage
 	if params != nil {
 		var err error
@@ -92,7 +114,10 @@ func (cl *caller) call(ctx context.Context, c *conn, method string, params any) 
 		cl.removePending(idStr)
 	}()
 
-	if err := c.WriteFrame(reqRaw); err != nil {
+	if err := c.WriteFrameContext(ctx, reqRaw); err != nil {
+		if ctx.Err() != nil {
+			return proto.Response{}, ctx.Err()
+		}
 		return proto.Response{}, fmt.Errorf("write frame: %w", err)
 	}
 
@@ -108,6 +133,10 @@ func (cl *caller) call(ctx context.Context, c *conn, method string, params any) 
 }
 
 func (cl *caller) callRaw(ctx context.Context, c *conn, req proto.Request) (proto.Response, error) {
+	if cl.closed.Load() {
+		return proto.Response{}, ErrClientDead
+	}
+
 	reqRaw, err := json.Marshal(req)
 	if err != nil {
 		return proto.Response{}, fmt.Errorf("marshal request: %w", err)
@@ -119,7 +148,10 @@ func (cl *caller) callRaw(ctx context.Context, c *conn, req proto.Request) (prot
 		cl.removePending(idStr)
 	}()
 
-	if err := c.WriteFrame(reqRaw); err != nil {
+	if err := c.WriteFrameContext(ctx, reqRaw); err != nil {
+		if ctx.Err() != nil {
+			return proto.Response{}, ctx.Err()
+		}
 		return proto.Response{}, fmt.Errorf("write frame: %w", err)
 	}
 
