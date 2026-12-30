@@ -131,6 +131,14 @@ beart issue get ENG-104
 # Update fields
 beart issue update <issue-id> --title "New title" --priority urgent
 
+# Edit the description (use the = form: values may start with dashes)
+beart issue update <issue-id> --description="--- new text"
+beart issue update <issue-id> --description-stdin < description.md   # strips one trailing newline
+beart issue update <issue-id> --clear-description                    # same as --description=
+
+# Only update if the issue is still at version 3 (otherwise E_CONFLICT, exit 1)
+beart issue update <issue-id> --title="New title" --expected-version=3
+
 # Change state (triggers blocker check + rollups)
 beart issue state <issue-id> in_progress
 beart issue state <issue-id> done
