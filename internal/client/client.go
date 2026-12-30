@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/toman92/beart/internal/proto"
@@ -20,6 +22,10 @@ type Client struct {
 	session *Session
 	caller  *caller
 	sub     *subscriber
+
+	dead    atomic.Bool
+	deadMu  sync.Mutex
+	deadErr error
 }
 
 func NewClient(socketPath string, token string) (*Client, error) {
@@ -28,24 +34,32 @@ func NewClient(socketPath string, token string) (*Client, error) {
 
 // NewClientDial connects using DialConfig (unix personal mode or TLS connected mode).
 func NewClientDial(cfg DialConfig, token string) (*Client, error) {
-	return newClientDial(cfg, token, defaultProtocolVersion)
+	return NewClientDialContext(context.Background(), cfg, token)
 }
 
 // NewClientDialProtocol is NewClientDial with an explicit session.hello protocol_version.
 func NewClientDialProtocol(cfg DialConfig, token string, protocolVersion int) (*Client, error) {
-	return newClientDial(cfg, token, protocolVersion)
+	return newClientDial(context.Background(), cfg, token, protocolVersion)
 }
 
-func newClientDial(cfg DialConfig, token string, protocolVersion int) (*Client, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultRequestTimeout)
+// NewClientDialContext connects using ctx for dial and handshake cancellation.
+func NewClientDialContext(ctx context.Context, cfg DialConfig, token string) (*Client, error) {
+	return newClientDial(ctx, cfg, token, defaultProtocolVersion)
+}
+
+func newClientDial(ctx context.Context, cfg DialConfig, token string, protocolVersion int) (*Client, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	handshakeCtx, cancel := context.WithTimeout(ctx, defaultRequestTimeout)
 	defer cancel()
 
-	c, err := dialWithConfig(ctx, cfg)
+	c, err := dialWithConfig(handshakeCtx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("dial: %w", err)
 	}
 
-	sess, err := handshake(ctx, c, token, protocolVersion)
+	sess, err := handshake(handshakeCtx, c, token, protocolVersion)
 	if err != nil {
 		_ = c.Close()
 		return nil, fmt.Errorf("handshake: %w", err)
@@ -53,19 +67,54 @@ func newClientDial(cfg DialConfig, token string, protocolVersion int) (*Client, 
 
 	cl := newCaller()
 	sub := newSubscriber(c, cl)
-	sub.start()
-
-	return &Client{
+	client := &Client{
 		conn:    c,
 		session: sess,
 		caller:  cl,
 		sub:     sub,
-	}, nil
+	}
+	sub.onDead = client.markDead
+	sub.start()
+
+	return client, nil
+}
+
+func (cl *Client) markDead(err error) {
+	if err == nil {
+		err = ErrClientDead
+	}
+	cl.deadMu.Lock()
+	if cl.deadErr == nil {
+		cl.deadErr = err
+	}
+	cl.deadMu.Unlock()
+	cl.dead.Store(true)
+}
+
+// Dead reports whether the daemon connection is no longer usable.
+func (cl *Client) Dead() bool {
+	return cl.dead.Load()
+}
+
+func (cl *Client) deadError() error {
+	cl.deadMu.Lock()
+	defer cl.deadMu.Unlock()
+	if cl.deadErr != nil {
+		return cl.deadErr
+	}
+	return ErrClientDead
 }
 
 func (cl *Client) Call(ctx context.Context, method string, params any, result any) error {
+	if cl.Dead() {
+		return cl.deadError()
+	}
 	resp, err := cl.caller.call(ctx, cl.conn, method, params)
 	if err != nil {
+		if IsConnectionError(err) {
+			cl.markDead(err)
+			_ = cl.conn.Close()
+		}
 		return err
 	}
 	if resp.Error != nil {
@@ -80,7 +129,15 @@ func (cl *Client) Call(ctx context.Context, method string, params any, result an
 }
 
 func (cl *Client) CallRaw(ctx context.Context, req proto.Request) (proto.Response, error) {
-	return cl.caller.callRaw(ctx, cl.conn, req)
+	if cl.Dead() {
+		return proto.Response{}, cl.deadError()
+	}
+	resp, err := cl.caller.callRaw(ctx, cl.conn, req)
+	if err != nil && IsConnectionError(err) {
+		cl.markDead(err)
+		_ = cl.conn.Close()
+	}
+	return resp, err
 }
 
 func (cl *Client) Subscribe(ctx context.Context, filter SubscribeFilter, handler NotificationHandler) (*Subscription, error) {
@@ -97,5 +154,7 @@ func (cl *Client) ProtocolVersion() int {
 
 func (cl *Client) Close() error {
 	cl.sub.close()
+	cl.markDead(ErrClientDead)
+	cl.caller.failAll(ErrClientDead)
 	return cl.conn.Close()
 }

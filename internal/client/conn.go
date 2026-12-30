@@ -40,33 +40,101 @@ func (c *conn) ReadFrame() ([]byte, error) {
 }
 
 func (c *conn) ReadFrameContext(ctx context.Context) ([]byte, error) {
-	type readResult struct {
-		data []byte
-		err  error
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	ch := make(chan readResult, 1)
-	go func() {
-		data, err := proto.ReadFrame(c.r)
-		ch <- readResult{data, err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r := <-ch:
-		return r.data, r.err
+	stop := c.watchContext(ctx, true, false)
+	defer stop()
+	data, err := proto.ReadFrame(c.r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
 	}
+	return data, nil
 }
 
 func (c *conn) WriteFrame(data []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := proto.WriteFrame(c.w, data); err != nil {
+	return c.WriteFrameContext(context.Background(), data)
+}
+
+func (c *conn) WriteFrameContext(ctx context.Context, data []byte) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.w.Flush()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stop := c.watchContext(ctx, false, true)
+	defer stop()
+	if err := proto.WriteFrame(c.w, data); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	if err := c.w.Flush(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	return nil
+}
+
+// watchContext applies ctx deadlines to the socket and unblocks a stuck
+// Read/Write when ctx is cancelled. The returned stop function clears the
+// deadline so the idle read loop can block again.
+func (c *conn) watchContext(ctx context.Context, read, write bool) func() {
+	if ctx == nil {
+		return func() {}
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if read {
+			_ = c.raw.SetReadDeadline(deadline)
+		}
+		if write {
+			_ = c.raw.SetWriteDeadline(deadline)
+		}
+	}
+	done := make(chan struct{})
+	var mu sync.Mutex
+	active := true
+	go func() {
+		select {
+		case <-ctx.Done():
+			mu.Lock()
+			defer mu.Unlock()
+			if !active {
+				return
+			}
+			now := time.Now()
+			if read {
+				_ = c.raw.SetReadDeadline(now)
+			}
+			if write {
+				_ = c.raw.SetWriteDeadline(now)
+			}
+		case <-done:
+		}
+	}()
+	return func() {
+		mu.Lock()
+		active = false
+		mu.Unlock()
+		close(done)
+		if read {
+			_ = c.raw.SetReadDeadline(time.Time{})
+		}
+		if write {
+			_ = c.raw.SetWriteDeadline(time.Time{})
+		}
+	}
 }
 
 func (c *conn) Close() error {
+	// Unblock any ReadFrame/WriteFrame still in flight.
+	_ = c.raw.SetDeadline(time.Now())
 	return c.raw.Close()
 }
 

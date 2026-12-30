@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,12 @@ type Transport struct {
 	reader *bufio.Scanner
 	writer io.Writer
 	logger *log.Logger
+	lines  chan readEvent
+}
+
+type readEvent struct {
+	req *proto.Request
+	err error
 }
 
 func NewTransport() *Transport {
@@ -56,14 +63,32 @@ func NewTransport() *Transport {
 	scanner := bufio.NewScanner(os.Stdin)
 	buf := make([]byte, 64*1024)
 	scanner.Buffer(buf, maxMCPMessageSize)
-	return &Transport{
+	t := &Transport{
 		reader: scanner,
 		writer: os.Stdout,
 		logger: log.New(io.MultiWriter(writers...), "[beart-mcp] ", log.LstdFlags),
+		lines:  make(chan readEvent, 1),
+	}
+	go t.readLoop()
+	return t
+}
+
+func (t *Transport) readLoop() {
+	for {
+		req, err := t.scanRequest()
+		t.lines <- readEvent{req: req, err: err}
+		if err == io.EOF {
+			return
+		}
+		var parseErr *ParseRequestError
+		var skipErr *SkipLineError
+		if err != nil && !errors.As(err, &parseErr) && !errors.As(err, &skipErr) {
+			return
+		}
 	}
 }
 
-func (t *Transport) ReadRequest() (*proto.Request, error) {
+func (t *Transport) scanRequest() (*proto.Request, error) {
 	if !t.reader.Scan() {
 		if err := t.reader.Err(); err != nil {
 			if errors.Is(err, bufio.ErrTooLong) {
@@ -84,6 +109,22 @@ func (t *Transport) ReadRequest() (*proto.Request, error) {
 		return nil, &ParseRequestError{ID: partial.ID, Err: err}
 	}
 	return req, nil
+}
+
+func (t *Transport) ReadRequest() (*proto.Request, error) {
+	return t.ReadRequestContext(context.Background())
+}
+
+func (t *Transport) ReadRequestContext(ctx context.Context) (*proto.Request, error) {
+	if t.lines == nil {
+		return t.scanRequest()
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case ev := <-t.lines:
+		return ev.req, ev.err
+	}
 }
 
 func (t *Transport) WriteResponse(resp proto.Response) error {

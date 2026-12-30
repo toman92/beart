@@ -34,7 +34,10 @@ func TestCallDaemonReconnectLive(t *testing.T) {
 	}
 	t.Cleanup(s.Close)
 
-	if err := s.connect(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := s.connect(ctx); err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 
@@ -43,9 +46,6 @@ func TestCallDaemonReconnectLive(t *testing.T) {
 		s.client.Close()
 	}
 	s.clientMu.Unlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 
 	var projects proto.PageResponse[proto.Project]
 	if err := s.CallDaemon(ctx, proto.MethodProjectList, proto.ProjectListParams{}, &projects); err != nil {

@@ -124,22 +124,45 @@ calls. There are **two connection layers**:
 | **beart-mcp ↔ writer** (UDS or TLS) | Tool calls fail with connection errors | Built-in keepalive + reconnect (below) |
 
 When `BEART_REMOTE=tls://…` is set, dial uses TLS 1.3 to `beart-server` (see
-[connect-remote.md](connect-remote.md) and [self-host.md](self-host.md)). Server outage → clean client errors
-within dial/request timeouts; personal UDS datasets on other machines are unaffected if
+[connect-remote.md](connect-remote.md) and [self-host.md](self-host.md)). TLS sockets enable
+TCP keepalive. Server outage, restart, or rollout produces a structured `E_UNAVAILABLE`
+error within the ping/connect budget; personal UDS datasets on other machines are unaffected if
 those clients leave `BEART_REMOTE` unset.
+
+A timeout or deadline on the writer socket is treated as a dead connection. The cached
+client is closed and `beart-mcp` redials. That covers half-open TLS sessions and proxy
+blackholes where the old socket never returns EOF, including the isolate case where new
+connections succeed and old ones stay dead.
 
 Built-in defenses (writer layer):
 
-1. **Keepalive** — `session.ping` every 90s (under the 5-minute idle timeout).
-2. **Reconnect** — transparent reconnect + single retry on connection errors (`broken pipe`,
-   EOF, reset).
-3. **Initialize probe** — tries writer connectivity on session start; initialize still succeeds if writer is briefly down (retries on tool calls).
-4. **Lazy writer connect** — process starts without requiring writer; connect retries with backoff instead of exiting (BRT-72).
-5. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
-6. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
+1. **Keepalive** — `session.ping` every 90s (under the 5-minute idle timeout). A failed
+   keepalive ping drops the client and redials with backoff and jitter.
+2. **Deadlines** — read and write deadlines follow the call context, so a blackholed
+   socket fails in the ping timeout (default 2s) instead of hanging for the full request
+   timeout.
+3. **Reconnect** — on timeout or connection error, close the client and redial with
+   backoff and jitter (connect budget default 5s). `reconnect` uses the caller's
+   cancellable context.
+4. **Retry policy** — after reconnect, retry once: read-only methods (`session.ping`,
+   `*.list`, `*.get`, `issue.get_tree`, `search.issues`, `comment.list`/`get`,
+   `dependency.list`, `audit.list_activities`, `daemon.status`) and writes that carry
+   `idempotency_key`. If a supporting write arrives without a key, `beart-mcp` mints one
+   before the first attempt so a retry cannot duplicate the mutation. Other mutations
+   (`label.assign`, `label.unassign`, and any write without idempotency) are never replayed.
+5. **Unavailable errors** — while the writer is down, tool calls return a structured
+   `E_UNAVAILABLE` result. The process does not wait 30s per call.
+6. **Initialize probe** — tries writer connectivity on session start; initialize still succeeds if writer is briefly down (retries on tool calls).
+7. **Lazy writer connect** — process starts without requiring writer; connect retries with backoff instead of exiting (BRT-72).
+8. **MCP `ping`** — host health checks; must return `{}` (do not treat as unknown method).
+9. **Stdio hardening** — invalid or oversized stdin lines are logged and skipped; the process
    does not exit (see BRT-71).
-7. **Request logging** — every MCP method logged when `BEART_MCP_LOG` is set (includes version + pid at startup).
-8. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
+10. **Request logging** — every MCP method logged when `BEART_MCP_LOG` is set (includes version + pid at startup).
+11. **Diagnostics** — `beart doctor` and `beart mcp config --token <bt_...>` for any host.
+
+Timeouts can be shortened in tests with `BEART_MCP_REQUEST_TIMEOUT`, `BEART_MCP_PING_TIMEOUT`,
+`BEART_MCP_CONNECT_TIMEOUT`, `BEART_MCP_CONNECT_BUDGET`, `BEART_MCP_CONNECT_BACKOFF`, and
+`BEART_MCP_KEEPALIVE_INTERVAL`.
 
 Install rule: **`beart-mcp` must be the compiled Go binary** on PATH or an absolute path.
 Do not wrap it in shell scripts (breaks upgrades, stale processes, and error handling).
@@ -157,7 +180,9 @@ pgrep -a beart-mcp
 If you only use one host, disable the Beart MCP server in the others (e.g. Kilo **and** Cursor
 both configured). True orphans (parent pid 1) should exit when stdin closes; file an issue if not.
 
-When a host restarts MCP it sends **SIGTERM**; `beart-mcp` closes stdin and exits cleanly.
+When a host restarts MCP it sends **SIGTERM** or **SIGINT**. `beart-mcp` cancels the process
+context, stops keepalive, closes the writer client, and exits (target under 2s), including
+when a tool call is in flight or the process is blocked reading stdin.
 
 #### Upgrading beart-mcp
 
@@ -184,7 +209,8 @@ Optional: set `BEART_MCP_LOG=/path/to/log` in the host env block. Logs go to std
 | Log line | Meaning |
 |----------|---------|
 | `stdin closed, shutting down` | Host closed stdio; host will typically respawn a new process |
-| `daemon connection lost, reconnecting...` | UDS dropped; auto-reconnect in progress |
+| `daemon connection lost, reconnecting...` | Writer socket dropped or timed out; auto-reconnect in progress |
+| `E_UNAVAILABLE` | Writer still unreachable after the connect budget; retry the tool call |
 | `invalid JSON-RPC request` | Bad stdin frame skipped; session continues (post BRT-71) |
 | `unknown method: ping` | **Stale binary** — rebuild and restart MCP in the host |
 | `starting beart-mcp server version=` | Confirms which binary/pid is running; check after upgrades |
