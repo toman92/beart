@@ -28,7 +28,7 @@ func TestIsConnectionError(t *testing.T) {
 		{"validation", &ClientError{Code: -32001, Message: "bad input"}, false},
 		{"context deadline", context.DeadlineExceeded, true},
 		{"wrapped deadline", fmt.Errorf("write frame: %w", context.DeadlineExceeded), true},
-		{"context canceled", context.Canceled, true},
+		{"context canceled", context.Canceled, false},
 		{"os deadline", os.ErrDeadlineExceeded, true},
 		{"client dead", ErrClientDead, true},
 		{"i/o timeout message", errors.New("read tcp: i/o timeout"), true},

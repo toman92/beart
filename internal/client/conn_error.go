@@ -14,8 +14,9 @@ import (
 var ErrClientDead = errors.New("daemon connection is dead")
 
 // IsConnectionError reports whether err indicates the daemon socket is no longer usable.
-// Timeouts and cancelled contexts count as a dead connection: a blackholed socket
-// never returns EOF, so the caller must drop it and redial.
+// Timeouts and deadlines count as a dead connection: a blackholed socket never
+// returns EOF, so the caller must drop it and redial. A cancelled context is a
+// caller abort, not evidence that the socket is dead.
 func IsConnectionError(err error) bool {
 	if err == nil {
 		return false
@@ -24,7 +25,6 @@ func IsConnectionError(err error) bool {
 		errors.Is(err, io.EOF) ||
 		errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, context.Canceled) ||
 		errors.Is(err, os.ErrDeadlineExceeded) ||
 		errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, syscall.ECONNRESET) ||

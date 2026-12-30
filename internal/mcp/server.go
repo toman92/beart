@@ -29,8 +29,11 @@ type Server struct {
 	timeouts   mcpTimeouts
 	procCtx    context.Context
 
-	keepaliveStop chan struct{}
-	keepaliveDone chan struct{}
+	keepaliveMu      sync.Mutex
+	keepaliveStop    chan struct{}
+	keepaliveDone    chan struct{}
+	keepaliveStarted bool
+	closeOnce        sync.Once
 }
 
 func NewServer() *Server {
@@ -77,6 +80,7 @@ func (s *Server) RunContext(ctx context.Context) error {
 	RegisterTools(s)
 	s.resources = NewResourcesHandler(s)
 
+	s.startKeepalive()
 	s.transport.Log("waiting for MCP requests (daemon connect is lazy)")
 
 	for {
@@ -327,10 +331,8 @@ func (s *Server) connect(ctx context.Context) error {
 		return fmt.Errorf("failed to connect to local tracker daemon at %s: %w\nPlease ensure the daemon is running using 'beartd daemon' or 'systemctl --user start beart-daemon'", target, err)
 	}
 
-	hadClient := false
 	s.clientMu.Lock()
 	old := s.client
-	hadClient = old != nil
 	s.client = cl
 	s.clientMu.Unlock()
 
@@ -339,9 +341,6 @@ func (s *Server) connect(ctx context.Context) error {
 		s.transport.Log("reconnected to daemon at %s", s.socketPath)
 	} else {
 		s.transport.Log("connected to daemon at %s", s.socketPath)
-	}
-	if !hadClient {
-		s.startKeepalive()
 	}
 	return nil
 }
@@ -408,26 +407,36 @@ func (s *Server) dropClient() {
 
 func (s *Server) startKeepalive() {
 	s.ensureTimeouts()
-	s.stopKeepalive()
-
+	s.keepaliveMu.Lock()
+	if s.keepaliveStarted {
+		s.keepaliveMu.Unlock()
+		return
+	}
+	s.keepaliveStarted = true
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	s.keepaliveStop = stop
 	s.keepaliveDone = done
+	procCtx := s.procCtx
+	if procCtx == nil {
+		procCtx = context.Background()
+	}
+	interval := s.timeouts.keepalive
+	s.keepaliveMu.Unlock()
 
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(s.timeouts.keepalive)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 
 		for {
 			select {
 			case <-stop:
 				return
-			case <-s.procCtx.Done():
+			case <-procCtx.Done():
 				return
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(s.procCtx, s.timeouts.ping)
+				ctx, cancel := context.WithTimeout(procCtx, s.timeouts.ping)
 				err := s.pingDaemon(ctx)
 				cancel()
 				if err == nil {
@@ -437,7 +446,7 @@ func (s *Server) startKeepalive() {
 					s.transport.Log("keepalive ping failed: %v", err)
 					continue
 				}
-				reconnCtx, reconnCancel := context.WithTimeout(s.procCtx, s.timeouts.connectBudget)
+				reconnCtx, reconnCancel := context.WithTimeout(procCtx, s.timeouts.connectBudget)
 				if reconnErr := s.reconnect(reconnCtx); reconnErr != nil {
 					s.transport.Log("keepalive reconnect failed: %v", reconnErr)
 				} else {
@@ -450,13 +459,20 @@ func (s *Server) startKeepalive() {
 }
 
 func (s *Server) stopKeepalive() {
-	if s.keepaliveStop == nil {
+	s.keepaliveMu.Lock()
+	stop := s.keepaliveStop
+	done := s.keepaliveDone
+	if stop == nil {
+		s.keepaliveMu.Unlock()
 		return
 	}
-	close(s.keepaliveStop)
-	<-s.keepaliveDone
 	s.keepaliveStop = nil
-	s.keepaliveDone = nil
+	s.keepaliveMu.Unlock()
+
+	close(stop)
+	if done != nil {
+		<-done
+	}
 }
 
 func (s *Server) pingDaemon(ctx context.Context) error {
@@ -524,8 +540,10 @@ func (s *Server) handleResourcesTemplatesList(ctx context.Context, req *proto.Re
 }
 
 func (s *Server) Close() {
-	s.dropClient()
-	s.stopKeepalive()
+	s.closeOnce.Do(func() {
+		s.dropClient()
+		s.stopKeepalive()
+	})
 }
 
 func (s *Server) CallDaemon(ctx context.Context, method string, params any, result any) error {

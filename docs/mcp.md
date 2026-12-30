@@ -138,9 +138,9 @@ Built-in defenses (writer layer):
 
 1. **Keepalive** — `session.ping` every 90s (under the 5-minute idle timeout). A failed
    keepalive ping drops the client and redials with backoff and jitter.
-2. **Deadlines** — read and write deadlines follow the call context, so a blackholed
-   socket fails in the ping timeout (default 2s) instead of hanging for the full request
-   timeout.
+2. **Deadlines** — read and write deadlines follow the call context. A blackholed
+   socket fails after the ping timeout plus the connect budget (defaults 2s + 5s, about
+   7s) instead of hanging for the full 30s request timeout.
 3. **Reconnect** — on timeout or connection error, close the client and redial with
    backoff and jitter (connect budget default 5s). `reconnect` uses the caller's
    cancellable context.

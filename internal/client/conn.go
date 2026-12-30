@@ -3,7 +3,9 @@ package client
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -47,10 +49,7 @@ func (c *conn) ReadFrameContext(ctx context.Context) ([]byte, error) {
 	defer stop()
 	data, err := proto.ReadFrame(c.r)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+		return nil, mapSocketErr(ctx, err)
 	}
 	return data, nil
 }
@@ -68,18 +67,40 @@ func (c *conn) WriteFrameContext(ctx context.Context, data []byte) error {
 	stop := c.watchContext(ctx, false, true)
 	defer stop()
 	if err := proto.WriteFrame(c.w, data); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+		return mapSocketErr(ctx, err)
 	}
 	if err := c.w.Flush(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+		return mapSocketErr(ctx, err)
 	}
 	return nil
+}
+
+// mapSocketErr turns a socket deadline/timeout caused by ctx into ctx.Err().
+// The kernel can report i/o timeout slightly before the context timer fires.
+func mapSocketErr(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if ctx == nil {
+		return err
+	}
+	var netErr net.Error
+	timedOut := errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
+	if !timedOut {
+		return err
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return context.DeadlineExceeded
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		return err
+	}
 }
 
 // watchContext applies ctx deadlines to the socket and unblocks a stuck

@@ -2,6 +2,7 @@ package integrationtest
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -87,11 +88,29 @@ func mcpTestEnv(extra map[string]string) []string {
 }
 
 type mcpProc struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	stderr io.ReadCloser
-	nextID int
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdout    *bufio.Reader
+	stderr    io.ReadCloser
+	stderrBuf *lockedBuffer
+	nextID    int
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
 }
 
 func startMCP(t *testing.T, env []string) *mcpProc {
@@ -113,22 +132,51 @@ func startMCP(t *testing.T, env []string) *mcpProc {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start beart-mcp: %v", err)
 	}
+	buf := &lockedBuffer{}
 	p := &mcpProc{
-		cmd:    cmd,
-		stdin:  stdin,
-		stdout: bufio.NewReader(stdout),
-		stderr: stderr,
+		cmd:       cmd,
+		stdin:     stdin,
+		stdout:    bufio.NewReader(stdout),
+		stderr:    stderr,
+		stderrBuf: buf,
 	}
 	t.Cleanup(func() {
 		_ = stdin.Close()
-		if cmd.Process != nil {
+		if cmd.Process != nil && cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
 		}
 	})
-	go io.Copy(io.Discard, stderr)
+	go io.Copy(buf, stderr)
 	p.handshake(t)
 	return p
+}
+
+func (p *mcpProc) waitExit(t *testing.T, timeout time.Duration) int {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- p.cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			return 0
+		}
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		t.Fatalf("wait: %v", err)
+		return -1
+	case <-time.After(timeout):
+		t.Fatalf("beart-mcp did not exit within %s; stderr=%s", timeout, p.stderrBuf.String())
+		return -1
+	}
+}
+
+func (p *mcpProc) assertNoPanic(t *testing.T) {
+	t.Helper()
+	if strings.Contains(p.stderrBuf.String(), "panic") {
+		t.Fatalf("beart-mcp panicked:\n%s", p.stderrBuf.String())
+	}
 }
 
 func (p *mcpProc) handshake(t *testing.T) {
@@ -588,13 +636,10 @@ func TestMCPSIGTERMDuringStuckCall(t *testing.T) {
 	if err := mcp.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM: %v", err)
 	}
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- mcp.cmd.Wait() }()
-	select {
-	case <-waitCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("beart-mcp did not exit within 2s of SIGTERM during a stuck call")
+	if code := mcp.waitExit(t, 2*time.Second); code != 0 {
+		t.Fatalf("SIGTERM during stuck call exit code %d; stderr=%s", code, mcp.stderrBuf.String())
 	}
+	mcp.assertNoPanic(t)
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("SIGTERM exit took %s", time.Since(start))
 	}
@@ -612,15 +657,87 @@ func TestMCPSIGTERMWhileIdleOnStdin(t *testing.T) {
 	if err := mcp.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM: %v", err)
 	}
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- mcp.cmd.Wait() }()
-	select {
-	case <-waitCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("beart-mcp did not exit within 2s of SIGTERM while blocked on stdin")
+	if code := mcp.waitExit(t, 2*time.Second); code != 0 {
+		t.Fatalf("idle SIGTERM exit code %d; stderr=%s", code, mcp.stderrBuf.String())
 	}
+	mcp.assertNoPanic(t)
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("idle SIGTERM exit took %s", time.Since(start))
+	}
+}
+
+func TestMCPKeepaliveReconnectThenStdinClose(t *testing.T) {
+	td := setupTestDaemon(t)
+	mustCreateProject(t, td.newClient(t), "KAL", "Keepalive")
+
+	env := mcpTestEnv(map[string]string{
+		"BEART_AGENT_TOKEN":            td.userToken,
+		"BEART_SOCKET_PATH":            td.socketPath,
+		"BEART_MCP_KEEPALIVE_INTERVAL": "150ms",
+	})
+	mcp := startMCP(t, env)
+	ok, _, resp := mcp.listProjects(t, 2*time.Second)
+	if !ok {
+		t.Fatalf("baseline list_projects: %v", resp)
+	}
+
+	td.restartIPC(t)
+	waitUntil(t, 3*time.Second, func() bool {
+		return strings.Contains(mcp.stderrBuf.String(), "keepalive reconnect ok")
+	})
+
+	if err := mcp.stdin.Close(); err != nil {
+		t.Fatalf("close stdin: %v", err)
+	}
+	if code := mcp.waitExit(t, 2*time.Second); code != 0 {
+		t.Fatalf("stdin close after keepalive reconnect exit code %d; stderr=%s", code, mcp.stderrBuf.String())
+	}
+	mcp.assertNoPanic(t)
+}
+
+func TestMCPSIGTERMIdleLooped(t *testing.T) {
+	td := setupTestDaemon(t)
+	env := mcpTestEnv(map[string]string{
+		"BEART_AGENT_TOKEN": td.userToken,
+		"BEART_SOCKET_PATH": td.socketPath,
+	})
+	for i := 0; i < 20; i++ {
+		mcp := startMCP(t, env)
+		if err := mcp.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatalf("iter %d SIGTERM: %v", i, err)
+		}
+		if code := mcp.waitExit(t, 2*time.Second); code != 0 {
+			t.Fatalf("iter %d idle SIGTERM exit code %d; stderr=%s", i, code, mcp.stderrBuf.String())
+		}
+		mcp.assertNoPanic(t)
+	}
+}
+
+func TestMCPSIGTERMAfterDaemonRestartLooped(t *testing.T) {
+	td := setupTestDaemon(t)
+	mustCreateProject(t, td.newClient(t), "RST", "RestartLoop")
+	env := mcpTestEnv(map[string]string{
+		"BEART_AGENT_TOKEN":            td.userToken,
+		"BEART_SOCKET_PATH":            td.socketPath,
+		"BEART_MCP_KEEPALIVE_INTERVAL": "150ms",
+	})
+	for i := 0; i < 20; i++ {
+		mcp := startMCP(t, env)
+		ok, _, resp := mcp.listProjects(t, 2*time.Second)
+		if !ok {
+			t.Fatalf("iter %d baseline: %v", i, resp)
+		}
+		td.restartIPC(t)
+		waitUntil(t, 3*time.Second, func() bool {
+			return strings.Contains(mcp.stderrBuf.String(), "keepalive reconnect ok")
+		})
+		if err := mcp.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatalf("iter %d SIGTERM: %v", i, err)
+		}
+		if code := mcp.waitExit(t, 2*time.Second); code != 0 {
+			t.Fatalf("iter %d SIGTERM after restart exit code %d; stderr=%s", i, code, mcp.stderrBuf.String())
+		}
+		mcp.assertNoPanic(t)
 	}
 }
 
