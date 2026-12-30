@@ -16,17 +16,17 @@ type IssueCreateParams struct {
 }
 
 type IssueUpdateParams struct {
-	IssueID        string   `json:"issue_id"`
-	Title          *string  `json:"title,omitempty"`
-	Description    *string  `json:"description,omitempty"`
-	Priority       *string  `json:"priority,omitempty"`
-	AssigneeID     *string  `json:"assignee_id,omitempty"`
-	DueDate        *string  `json:"due_date,omitempty"`
-	IterationID    *string  `json:"iteration_id,omitempty"`
-	Labels         []string `json:"labels,omitempty"`
-	LabelNames     []string `json:"label_names,omitempty"`
-	ExpectedVersion int     `json:"expected_version,omitempty"`
-	IdempotencyKey string   `json:"idempotency_key,omitempty"`
+	IssueID         string   `json:"issue_id"`
+	Title           *string  `json:"title,omitempty"`
+	Description     *string  `json:"description,omitempty"`
+	Priority        *string  `json:"priority,omitempty"`
+	AssigneeID      *string  `json:"assignee_id,omitempty"`
+	DueDate         *string  `json:"due_date,omitempty"`
+	IterationID     *string  `json:"iteration_id,omitempty"`
+	Labels          []string `json:"labels,omitempty"`
+	LabelNames      []string `json:"label_names,omitempty"`
+	ExpectedVersion int      `json:"expected_version,omitempty"`
+	IdempotencyKey  string   `json:"idempotency_key,omitempty"`
 }
 
 type IssueUpdateStateParams struct {
@@ -62,16 +62,16 @@ type IssueReparentParams struct {
 }
 
 type IssueSetAssigneeParams struct {
-	IssueID   string  `json:"issue_id"`
-	ActorID   *string `json:"actor_id,omitempty"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	IssueID        string  `json:"issue_id"`
+	ActorID        *string `json:"actor_id,omitempty"`
+	IdempotencyKey string  `json:"idempotency_key,omitempty"`
 }
 
 type IssueSetPriorityParams struct {
-	IssueID        string `json:"issue_id"`
-	Priority       string `json:"priority"`
-	ExpectedVersion int   `json:"expected_version,omitempty"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	IssueID         string `json:"issue_id"`
+	Priority        string `json:"priority"`
+	ExpectedVersion int    `json:"expected_version,omitempty"`
+	IdempotencyKey  string `json:"idempotency_key,omitempty"`
 }
 
 type IssueSetDueParams struct {
@@ -93,12 +93,12 @@ type IssueRestoreParams struct {
 }
 
 type IssueRefs struct {
-	Parent        *Issue   `json:"parent,omitempty"`
-	Children      []*Issue `json:"children,omitempty"`
-	ChildCount    int      `json:"child_count"`
-	Blocking      []*Issue `json:"blocking,omitempty"`
-	BlockedBy     []*Issue `json:"blocked_by,omitempty"`
-	Labels        []*Label `json:"labels,omitempty"`
+	Parent     *Issue   `json:"parent,omitempty"`
+	Children   []*Issue `json:"children,omitempty"`
+	ChildCount int      `json:"child_count"`
+	Blocking   []*Issue `json:"blocking,omitempty"`
+	BlockedBy  []*Issue `json:"blocked_by,omitempty"`
+	Labels     []*Label `json:"labels,omitempty"`
 }
 
 type IssueGetResult struct {
@@ -107,7 +107,7 @@ type IssueGetResult struct {
 }
 
 type IssueTreeResult struct {
-	Issue    *Issue            `json:"issue"`
+	Issue    *Issue             `json:"issue"`
 	Children []*IssueTreeResult `json:"children,omitempty"`
 }
 

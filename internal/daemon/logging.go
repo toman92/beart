@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,8 +43,7 @@ func (h *redactHandler) Handle(ctx context.Context, r slog.Record) error {
 		attrs = append(attrs, a)
 		return true
 	})
-	var nsr slog.Record
-	nsr = slog.NewRecord(r.Time, r.Level, redactIfNeeded(r.Message), r.PC)
+	nsr := slog.NewRecord(r.Time, r.Level, redactIfNeeded(r.Message), r.PC)
 	for _, a := range attrs {
 		nsr.AddAttrs(a)
 	}
@@ -87,7 +85,7 @@ func isJournaldAvailable() bool {
 	if err != nil {
 		return false
 	}
-	f.Close()
+	_ = f.Close()
 	return true
 }
 
@@ -134,10 +132,10 @@ func InitLogging(level, format string) {
 }
 
 type LogContext struct {
-	ActorID    string
-	Method     string
-	Duration   time.Duration
-	ErrorCode  int
+	ActorID   string
+	Method    string
+	Duration  time.Duration
+	ErrorCode int
 }
 
 func LogRequest(ctx LogContext) {
@@ -179,9 +177,4 @@ func LogBackupResult(ok bool, path string, size int64, errStr string) {
 
 func LogChainStatus(status string, brokenCount int) {
 	slog.Warn("chain_status", "status", status, "broken_count", brokenCount)
-}
-
-func asJSON(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
 }

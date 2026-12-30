@@ -17,10 +17,6 @@ const (
 	MCPCodeInvalidParams  = -32602
 )
 
-var (
-	errMethodNotFound = errors.New("method not found")
-)
-
 func mapDaemonError(method string, err error) *ToolResult {
 	var ce *client.ClientError
 	if !errors.As(err, &ce) {

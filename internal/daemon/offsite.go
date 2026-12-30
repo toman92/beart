@@ -103,13 +103,13 @@ func stageOffsitePayload(stageDir, backupPath, configPath string, includeConfig 
 }
 
 func copyFileRestricted(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return err
 	}
@@ -142,7 +142,7 @@ func runResticBackup(ctx context.Context, cfg OffsiteConfig, stageDir string) er
 		args = append([]string{"--password-file", pf}, args...)
 	}
 
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- binary path comes from operator offsite config
 	env := os.Environ()
 	if strings.TrimSpace(cfg.PasswordFile) == "" {
 		envName := strings.TrimSpace(cfg.PasswordEnv)
@@ -168,7 +168,7 @@ func runResticBackup(ctx context.Context, cfg OffsiteConfig, stageDir string) er
 func runRcloneCopy(ctx context.Context, cfg OffsiteConfig, stageDir string) error {
 	bin := offsiteBinary(cfg, "rclone")
 	args := []string{"copy", stageDir, cfg.RemotePath, "--checksum"}
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- binary path comes from operator offsite config
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("rclone copy: %w (%s)", err, truncateOutput(out))

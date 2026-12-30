@@ -24,7 +24,7 @@ type PIDLock struct {
 func AcquirePIDLock(dataDir string) (*PIDLock, error) {
 	pidPath := filepath.Join(dataDir, "beartd.pid")
 
-	f, err := os.OpenFile(pidPath, os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(pidPath, os.O_CREATE|os.O_RDWR, 0600) // #nosec G304 -- path is chosen by the local operator or process config
 	if err != nil {
 		return nil, fmt.Errorf("open pid file %s: %w", pidPath, err)
 	}
@@ -34,7 +34,7 @@ func AcquirePIDLock(dataDir string) (*PIDLock, error) {
 	if err != nil {
 		// Read existing PID for a helpful error message
 		existingPID := readPIDFromFile(f)
-		f.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf(
 			"another beartd instance is already running (pid %s, lock file %s); "+
 				"stop it first or remove the stale lock file",
@@ -44,19 +44,19 @@ func AcquirePIDLock(dataDir string) (*PIDLock, error) {
 
 	// We hold the lock. Truncate and write our PID.
 	if err := f.Truncate(0); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf("truncate pid file: %w", err)
 	}
 	if _, err := f.Seek(0, 0); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf("seek pid file: %w", err)
 	}
 	if _, err := fmt.Fprintf(f, "%d\n", os.Getpid()); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf("write pid file: %w", err)
 	}
 	// Sync to ensure the PID is visible to other processes reading the file.
-	f.Sync()
+	_ = f.Sync()
 
 	return &PIDLock{path: pidPath, file: f}, nil
 }
@@ -67,12 +67,12 @@ func (l *PIDLock) Release() error {
 		return nil
 	}
 	// Unlock
-	syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
+	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
 	err := l.file.Close()
 	l.file = nil
 	// Remove the file so a clean state is left behind. Not strictly necessary
 	// because flock is authoritative, but keeps things tidy.
-	os.Remove(l.path)
+	_ = os.Remove(l.path)
 	return err
 }
 

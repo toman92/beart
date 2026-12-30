@@ -92,7 +92,7 @@ func applyMigrationsList(db *sql.DB, migrations []Migration) error {
 			return fmt.Errorf("begin txn for migration %d: %w", m.Version, err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.Version)); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("set user_version %d: %w", m.Version, err)
 		}
 		now := NowMS()
@@ -100,7 +100,7 @@ func applyMigrationsList(db *sql.DB, migrations []Migration) error {
 			"INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?, ?, ?)",
 			m.Version, now, checksum,
 		); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("insert schema_migrations %d: %w", m.Version, err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -130,7 +130,7 @@ func loadMigrations(dir string) ([]Migration, error) {
 		if _, err := fmt.Sscanf(e.Name(), "%d", &version); err != nil {
 			return nil, fmt.Errorf("parse migration version from %q: %w", e.Name(), err)
 		}
-		sqlBytes, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		sqlBytes, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- path is chosen by the local operator or process config
 		if err != nil {
 			return nil, fmt.Errorf("read migration %q: %w", e.Name(), err)
 		}
@@ -159,14 +159,6 @@ func getCurrentVersion(db *sql.DB) (int, error) {
 	var version int
 	err := db.QueryRow("PRAGMA user_version").Scan(&version)
 	return version, err
-}
-
-func runMigrations(db *sql.DB, migrationsDir string) error {
-	migrations, err := loadMigrations(migrationsDir)
-	if err != nil {
-		return err
-	}
-	return applyMigrationsList(db, migrations)
 }
 
 func applyMigrationFromDir(db *sql.DB, m Migration) error {

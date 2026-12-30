@@ -144,7 +144,6 @@ pub struct Notification {
     pub params: Option<Value>,
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Issue {
     pub id: String,
@@ -589,15 +588,31 @@ pub struct IssueRestoreParams {
 pub struct IssueRefs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Box<Issue>>,
-    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default = "default_empty_vec",
+        deserialize_with = "vec_from_null",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub children: Vec<Issue>,
     #[serde(default)]
     pub child_count: i32,
-    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default = "default_empty_vec",
+        deserialize_with = "vec_from_null",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub blocking: Vec<Issue>,
-    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default = "default_empty_vec",
+        deserialize_with = "vec_from_null",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub blocked_by: Vec<Issue>,
-    #[serde(default = "default_empty_vec", deserialize_with = "vec_from_null", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default = "default_empty_vec",
+        deserialize_with = "vec_from_null",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub labels: Vec<Label>,
 }
 
@@ -1023,7 +1038,8 @@ mod tests {
 
     #[test]
     fn test_issue_refs_null_arrays() {
-        let json = r#"{"child_count":0,"children":null,"blocking":null,"blocked_by":null,"labels":null}"#;
+        let json =
+            r#"{"child_count":0,"children":null,"blocking":null,"blocked_by":null,"labels":null}"#;
         let refs: IssueRefs = serde_json::from_str(json).unwrap();
         assert!(refs.children.is_empty());
         assert!(refs.labels.is_empty());
@@ -1032,27 +1048,25 @@ mod tests {
     #[test]
     fn test_page_response_round_trip() {
         let resp = PageResponse {
-            items: vec![
-                Issue {
-                    id: "1".into(),
-                    project_id: "p1".into(),
-                    iteration_id: None,
-                    parent_id: None,
-                    sequence_number: 1,
-                    issue_key: "ENG-1".into(),
-                    title: "First".into(),
-                    description: String::new(),
-                    state: STATE_BACKLOG.into(),
-                    priority: PRIORITY_NONE.into(),
-                    assignee_id: None,
-                    due_date: None,
-                    version: 1,
-                    deleted_at: None,
-                    deleted_by: None,
-                    created_at: "now".into(),
-                    updated_at: "now".into(),
-                },
-            ],
+            items: vec![Issue {
+                id: "1".into(),
+                project_id: "p1".into(),
+                iteration_id: None,
+                parent_id: None,
+                sequence_number: 1,
+                issue_key: "ENG-1".into(),
+                title: "First".into(),
+                description: String::new(),
+                state: STATE_BACKLOG.into(),
+                priority: PRIORITY_NONE.into(),
+                assignee_id: None,
+                due_date: None,
+                version: 1,
+                deleted_at: None,
+                deleted_by: None,
+                created_at: "now".into(),
+                updated_at: "now".into(),
+            }],
             next_cursor: "cursor-abc".into(),
         };
         let json = serde_json::to_string(&resp).unwrap();
@@ -1171,6 +1185,4 @@ mod tests {
         let err = resp.error.unwrap();
         assert_eq!(err.code, CODE_CAPABILITY_DENIED);
     }
-
-
 }

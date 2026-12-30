@@ -8,11 +8,11 @@ type LabelCreateParams struct {
 }
 
 type LabelUpdateParams struct {
-	LabelID          string  `json:"label_id"`
-	Name             *string `json:"name,omitempty"`
-	Color            *string `json:"color,omitempty"`
-	ExpectedVersion  int     `json:"expected_version,omitempty"`
-	IdempotencyKey   string  `json:"idempotency_key,omitempty"`
+	LabelID         string  `json:"label_id"`
+	Name            *string `json:"name,omitempty"`
+	Color           *string `json:"color,omitempty"`
+	ExpectedVersion int     `json:"expected_version,omitempty"`
+	IdempotencyKey  string  `json:"idempotency_key,omitempty"`
 }
 
 type LabelAssignParams struct {

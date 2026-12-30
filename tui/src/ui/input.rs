@@ -45,8 +45,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                 match app.focus {
                     FocusPane::Sidebar => {
                         let items = app.sidebar_entries().len();
-                        app.sidebar_selected =
-                            app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
+                        app.sidebar_selected = app
+                            .sidebar_selected
+                            .saturating_add(1)
+                            .min(items.saturating_sub(1));
                     }
                     _ => {
                         app.activity_scroll_down();
@@ -62,8 +64,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                     FocusPane::Detail => app.detail_scroll_down(),
                     FocusPane::Sidebar => {
                         let items = app.sidebar_entries().len();
-                        app.sidebar_selected =
-                            app.sidebar_selected.saturating_add(1).min(items.saturating_sub(1));
+                        app.sidebar_selected = app
+                            .sidebar_selected
+                            .saturating_add(1)
+                            .min(items.saturating_sub(1));
                     }
                     _ => {}
                 }
@@ -225,30 +229,25 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
                 };
             }
         }
-        KeyCode::Enter => {
-            match app.focus {
-                FocusPane::Sidebar => {
-                    app.apply_sidebar_selection();
-                }
-                FocusPane::IssueList => {
-                    if app.issues.get(app.selected_issue_idx).is_some() {
-                        app.select_issue(app.selected_issue_idx);
-                        app.focus = FocusPane::Detail;
-                    }
-                }
-                FocusPane::Board => {
-                    if app.board_col_count(app.board_column) > 0 {
-                        app.select_board_issue(
-                            app.board_column,
-                            app.board_selected[app.board_column],
-                        );
-                        app.board_detail_open = true;
-                        app.reset_detail_scroll();
-                    }
-                }
-                FocusPane::Detail => {}
+        KeyCode::Enter => match app.focus {
+            FocusPane::Sidebar => {
+                app.apply_sidebar_selection();
             }
-        }
+            FocusPane::IssueList => {
+                if app.issues.get(app.selected_issue_idx).is_some() {
+                    app.select_issue(app.selected_issue_idx);
+                    app.focus = FocusPane::Detail;
+                }
+            }
+            FocusPane::Board => {
+                if app.board_col_count(app.board_column) > 0 {
+                    app.select_board_issue(app.board_column, app.board_selected[app.board_column]);
+                    app.board_detail_open = true;
+                    app.reset_detail_scroll();
+                }
+            }
+            FocusPane::Detail => {}
+        },
         KeyCode::Esc if app.view == View::Board && app.board_detail_open => {
             app.board_detail_open = false;
         }
@@ -531,21 +530,19 @@ fn handle_command_palette_key(app: &mut App, key: KeyEvent) -> InputResult {
         KeyCode::Enter => {
             if let Some(action) = app.command_palette.selected_action() {
                 match action {
-                    CommandAction::SwitchView(view) => {
-                        match view {
-                            View::AllIssues => {
-                                app.reset_to_all_issues(true, "All issues");
-                            }
-                            View::Project => app.enter_project_view(),
-                            View::Iteration => app.enter_iteration_view(),
-                            View::Activity => app.enter_activity_view(),
-                            View::Board => app.enter_board_view(),
-                            other => {
-                                app.view = other;
-                                let _ = app.fetch_all_issues();
-                            }
+                    CommandAction::SwitchView(view) => match view {
+                        View::AllIssues => {
+                            app.reset_to_all_issues(true, "All issues");
                         }
-                    }
+                        View::Project => app.enter_project_view(),
+                        View::Iteration => app.enter_iteration_view(),
+                        View::Activity => app.enter_activity_view(),
+                        View::Board => app.enter_board_view(),
+                        other => {
+                            app.view = other;
+                            let _ = app.fetch_all_issues();
+                        }
+                    },
                     CommandAction::Refresh => {
                         app.refresh();
                     }
