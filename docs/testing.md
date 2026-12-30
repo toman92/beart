@@ -115,8 +115,8 @@ activities, ~5 projects, ~20 labels (regenerated deterministically).
 `./scripts/ci/footprint.sh` is the local and CI entry point:
 
 1. Builds static `beartd` with the [AGENTS.md](../AGENTS.md) flags for `linux/amd64`
-   and `linux/arm64`. Either binary over **15,000,000 bytes** fails the job. Sizes
-   are printed.
+   and `linux/arm64`. Either binary that is not under **15,000,000 bytes** fails
+   the job. Sizes are printed.
 2. Starts that real `beartd` with a temporary `HOME`, config, data dir, and socket.
    It never reads or writes the caller's live Beart data. After the socket accepts
    connections and an idle wait, the script samples `VmRSS` from

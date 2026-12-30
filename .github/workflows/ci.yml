@@ -27,9 +27,9 @@ jobs:
       # Keep daemon FirstRun tests off the host runtime dir.
       XDG_RUNTIME_DIR: /tmp/beart-ci-runtime
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -45,9 +45,9 @@ jobs:
 
       - name: Install Go lint tools
         run: |
-          go install honnef.co/go/tools/cmd/staticcheck@latest
-          go install github.com/securego/gosec/v2/cmd/gosec@latest
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: gofmt
@@ -94,9 +94,9 @@ jobs:
       # Soft budgets stay warnings until this is flipped to "1".
       FOOTPRINT_STRICT: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true

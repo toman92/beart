@@ -175,34 +175,29 @@ fi
 
 if [[ -n "$STATE_FILE" ]]; then
   TOKEN="$(python3 - "$BEART_CONFIG" <<'PY'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text()
-section = ""
-for line in text.splitlines():
-    stripped = line.strip()
-    if stripped.startswith("[") and stripped.endswith("]"):
-        section = stripped[1:-1].strip()
-        continue
-    if section == "security" and stripped.startswith("user_token"):
-        print(stripped.split("=", 1)[1].strip().strip('"'))
-        break
+import pathlib, sys, tomllib
+data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
+token = data.get("security", {}).get("user_token", "")
+if not token:
+    raise SystemExit("user_token missing from config")
+print(token)
 PY
 )"
   umask 077
-  cat > "$STATE_FILE" <<EOF
-WORKDIR=$WORKDIR
-HOME=$HOME
-XDG_CONFIG_HOME=$XDG_CONFIG_HOME
-XDG_DATA_HOME=$XDG_DATA_HOME
-XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR
-BEART_CONFIG=$BEART_CONFIG
-BEART_SOCKET_PATH=$SOCKET_PATH
-BEART_TOKEN=$TOKEN
-DAEMON_PID=$DAEMON_PID
-IDLE_RSS_MEDIAN_BYTES=$median_bytes
-IDLE_RSS_MAX_BYTES=$max_bytes
-IDLE_RSS_OVER_BUDGET=$over
-EOF
+  {
+    printf 'WORKDIR=%q\n' "$WORKDIR"
+    printf 'HOME=%q\n' "$HOME"
+    printf 'XDG_CONFIG_HOME=%q\n' "$XDG_CONFIG_HOME"
+    printf 'XDG_DATA_HOME=%q\n' "$XDG_DATA_HOME"
+    printf 'XDG_RUNTIME_DIR=%q\n' "$XDG_RUNTIME_DIR"
+    printf 'BEART_CONFIG=%q\n' "$BEART_CONFIG"
+    printf 'BEART_SOCKET_PATH=%q\n' "$SOCKET_PATH"
+    printf 'BEART_TOKEN=%q\n' "$TOKEN"
+    printf 'DAEMON_PID=%q\n' "$DAEMON_PID"
+    printf 'IDLE_RSS_MEDIAN_BYTES=%q\n' "$median_bytes"
+    printf 'IDLE_RSS_MAX_BYTES=%q\n' "$max_bytes"
+    printf 'IDLE_RSS_OVER_BUDGET=%q\n' "$over"
+  } > "$STATE_FILE"
   KEEP_DAEMON=1
   cleanup_workdir=0
   trap - EXIT

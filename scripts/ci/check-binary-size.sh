@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build static beartd for linux/amd64 and linux/arm64 and fail if either
-# exceeds the 15,000,000 byte budget from docs/testing.md.
+# is not under the 15,000,000 byte budget from docs/testing.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -28,8 +28,8 @@ build_one() {
       echo
     } >> "$GITHUB_STEP_SUMMARY"
   fi
-  if (( size > LIMIT_BYTES )); then
-    echo "ERROR: beartd linux/${arch} is ${size} bytes, exceeds ${LIMIT_BYTES}" >&2
+  if (( size >= LIMIT_BYTES )); then
+    echo "ERROR: beartd linux/${arch} is ${size} bytes, not under ${LIMIT_BYTES}" >&2
     return 1
   fi
 }

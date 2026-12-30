@@ -59,16 +59,19 @@ def wait_for_frame(fd: int, timeout: float) -> tuple[float, bytes]:
 
 def run_once(binary: str, env: dict[str, str], timeout: float) -> float:
     start = time.monotonic()
+    cols = int(env.get("COLUMNS", "120"))
+    rows = int(env.get("LINES", "40"))
+    winsize = struct.pack("HHHH", rows, cols, 0, 0)
+
     pid, fd = pty.fork()
     if pid == 0:
         os.environ.clear()
         os.environ.update(env)
+        # Set the slave size before exec so the TUI never reads a default.
+        fcntl.ioctl(0, termios.TIOCSWINSZ, winsize)
         os.execv(binary, [binary])
         os._exit(127)
 
-    cols = int(env.get("COLUMNS", "120"))
-    rows = int(env.get("LINES", "40"))
-    winsize = struct.pack("HHHH", rows, cols, 0, 0)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
 
     elapsed = None
@@ -128,6 +131,7 @@ def main() -> int:
     env.setdefault("LINES", "40")
     env.pop("BEART_REMOTE", None)
     env.pop("BEART_AGENT_TOKEN", None)
+    env.pop("BEART_TUI_LOG", None)
 
     samples_ms: list[float] = []
     for i in range(1, args.runs + 1):
