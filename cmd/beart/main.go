@@ -143,7 +143,8 @@ Config:
 
 Issue CRUD:
   issue create --project <id> --title "..." [flags]
-  issue list [--project <id>] [--state <s>] [--cursor <c>] [--sort <field>] [--order asc|desc] [flags]
+  issue list [--project <id>] [--state <s>] [--cursor <c>] [--sort <field>] [--order asc|desc]
+             [--label <name>] [--priority <p>] [--iteration <id>] [--due-soon] [--overdue] [--blocked] [--mine] [flags]
   issue get <id-or-key>
   issue update <id> [--title ...] [flags]
   issue state <id> <new-state>
@@ -1196,7 +1197,11 @@ func handleIssueList(args []string, jsonOut bool) {
 	}
 	defer c.Close()
 
-	params := issueListParams(opts, "")
+	params, err := issueListParams(opts, c.Actor().ID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
 
 	var result proto.PageResponse[proto.Issue]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

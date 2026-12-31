@@ -136,6 +136,16 @@ beart issue list --json --limit 50 --cursor <next_cursor>
 beart issue list --sort sequence_number --order asc
 beart issue list --sort state_importance --order desc
 
+# Quick filters match the TUI (`f l` / `f p` / `f i` / `f d` / `f D` / `f b` / `f a`).
+# They combine with each other and with --state/--assignee/--project, and they
+# apply in the daemon query before pagination.
+beart issue list --label bug --priority high --iteration <iteration-id>
+beart issue list --due-soon
+beart issue list --overdue
+beart issue list --blocked
+beart issue list --mine
+beart issue list --mine --state todo --sort updated_at --order desc --json
+
 # Get a single issue (shows the assignee's name or "Unassigned"; --json adds refs)
 beart issue get <issue-id>
 beart issue get ENG-104
@@ -175,6 +185,8 @@ beart issue update <issue-id> --parent <new-parent-id>
 `issue get` and `issue list` show the assignee's name, or `Unassigned`. With `--json` that is `assignee_name`, next to `assignee_id`, which is omitted when nobody is assigned.
 
 `issue list --json` returns `{ "items": [ ... ], "next_cursor": "<id>" }` (the same object the CLI already printed). On the last page `next_cursor` is `null`. This is not a bare array: existing consumers that read `items` keep working, and Harbour can page with `--cursor`. `--sort` accepts the same six fields as the TUI: `state_importance`, `updated_at`, `created_at`, `priority`, `due_date`, `sequence_number`. `--order` is `asc` or `desc`. Omitting `--sort` and `--order` keeps the previous default (`updated_at` descending, `sequence_number` as the tiebreaker). Unknown `--sort` or `--order` values exit 2.
+
+`--label` filters by canonical label name (cross-project when `--project` is omitted), matching the TUI. `--priority` is `urgent|high|medium|low|none`. `--iteration` takes an iteration ID. `--due-soon` is due after yesterday and before today+8 (UTC), i.e. today through the next 7 days. `--overdue` is a due date before today UTC. `--blocked` is the TUI blocked-only filter (`blocked_by`). `--mine` sets the assignee to the current actor. `--due-soon` and `--overdue` cannot be combined; `--mine` cannot be combined with a different `--assignee`. Unknown `--priority` exits 2.
 
 **States**: `backlog` → `todo` → `in_progress` → `review` → `done`
 

@@ -26,6 +26,7 @@ type cliTestDaemon struct {
 	configHome string
 	client     *client.Client
 	projectID  string
+	userID     string
 }
 
 func startCLITestDaemon(t *testing.T) *cliTestDaemon {
@@ -131,6 +132,7 @@ func startCLITestDaemon(t *testing.T) *cliTestDaemon {
 		configHome: configHome,
 		client:     cl,
 		projectID:  project.ID,
+		userID:     userID,
 	}
 }
 
@@ -251,4 +253,143 @@ func TestCLIIssueList_CursorSortAndErrors(t *testing.T) {
 	if !bytes.Contains([]byte(stderr), []byte("unknown --order")) {
 		t.Fatalf("unknown order stderr = %q", stderr)
 	}
+}
+
+func TestCLIIssueList_QuickFilters(t *testing.T) {
+	d := startCLITestDaemon(t)
+	bin := buildBeartCLI(t)
+
+	today := time.Now().UTC()
+	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	dueSoon := today.AddDate(0, 0, 2).Format("2006-01-02")
+	overdue := today.AddDate(0, 0, -2).Format("2006-01-02")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var iter proto.Iteration
+	if err := d.client.Call(ctx, proto.MethodIterationCreate, proto.IterationCreateParams{
+		ProjectID: d.projectID,
+		Name:      "Sprint",
+		StartDate: today.Format("2006-01-02"),
+		EndDate:   today.AddDate(0, 0, 14).Format("2006-01-02"),
+	}, &iter); err != nil {
+		t.Fatalf("iteration.create: %v", err)
+	}
+
+	for i := 0; i < 3; i++ {
+		d.createIssue(t, fmt.Sprintf("noise %d", i))
+	}
+
+	var match proto.Issue
+	if err := d.client.Call(ctx, proto.MethodIssueCreate, proto.IssueCreateParams{
+		ProjectID:   d.projectID,
+		Title:       "match",
+		Priority:    proto.PriorityHigh,
+		AssigneeID:  &d.userID,
+		IterationID: &iter.ID,
+		DueDate:     &dueSoon,
+		LabelNames:  []string{"bug"},
+		State:       proto.StateTodo,
+	}, &match); err != nil {
+		t.Fatalf("create match: %v", err)
+	}
+	var overdueIssue proto.Issue
+	if err := d.client.Call(ctx, proto.MethodIssueCreate, proto.IssueCreateParams{
+		ProjectID: d.projectID,
+		Title:     "overdue",
+		DueDate:   &overdue,
+	}, &overdueIssue); err != nil {
+		t.Fatalf("create overdue: %v", err)
+	}
+	var blocker, blocked proto.Issue
+	if err := d.client.Call(ctx, proto.MethodIssueCreate, proto.IssueCreateParams{ProjectID: d.projectID, Title: "blocker"}, &blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.client.Call(ctx, proto.MethodIssueCreate, proto.IssueCreateParams{ProjectID: d.projectID, Title: "blocked"}, &blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.client.Call(ctx, proto.MethodDependencyAdd, proto.DependencyAddParams{
+		BlockingIssueID: blocker.ID,
+		BlockedIssueID:  blocked.ID,
+	}, nil); err != nil {
+		t.Fatalf("dependency.add: %v", err)
+	}
+
+	stdout, stderr, code := runBeart(t, bin, d.configHome, "--json", "issue", "list",
+		"--project", d.projectID, "--state", "todo", "--assignee", d.userID,
+		"--label", "bug", "--priority", "high", "--iteration", iter.ID,
+		"--sort", "sequence_number", "--order", "asc", "--limit", "1")
+	if code != 0 {
+		t.Fatalf("combined filters exit %d stderr=%s", code, stderr)
+	}
+	var page issueListPageJSON
+	if err := json.Unmarshal([]byte(stdout), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != match.ID {
+		t.Fatalf("combined filters items = %+v, want %s", page.Items, match.ID)
+	}
+
+	stdout, stderr, code = runBeart(t, bin, d.configHome, "--json", "issue", "list",
+		"--project", d.projectID, "--due-soon")
+	if code != 0 {
+		t.Fatalf("due-soon exit %d stderr=%s", code, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &page); err != nil {
+		t.Fatal(err)
+	}
+	if !cliPageHas(page, match.ID) || cliPageHas(page, overdueIssue.ID) {
+		t.Fatalf("due-soon items = %+v", page.Items)
+	}
+
+	stdout, stderr, code = runBeart(t, bin, d.configHome, "--json", "issue", "list",
+		"--project", d.projectID, "--overdue")
+	if code != 0 {
+		t.Fatalf("overdue exit %d stderr=%s", code, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &page); err != nil {
+		t.Fatal(err)
+	}
+	if !cliPageHas(page, overdueIssue.ID) || cliPageHas(page, match.ID) {
+		t.Fatalf("overdue items = %+v", page.Items)
+	}
+
+	stdout, stderr, code = runBeart(t, bin, d.configHome, "--json", "issue", "list",
+		"--project", d.projectID, "--blocked")
+	if code != 0 {
+		t.Fatalf("blocked exit %d stderr=%s", code, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != blocked.ID {
+		t.Fatalf("blocked items = %+v, want %s", page.Items, blocked.ID)
+	}
+
+	stdout, stderr, code = runBeart(t, bin, d.configHome, "--json", "issue", "list",
+		"--project", d.projectID, "--mine", "--cursor", "")
+	if code != 0 {
+		t.Fatalf("mine exit %d stderr=%s", code, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != match.ID {
+		t.Fatalf("mine items = %+v, want %s", page.Items, match.ID)
+	}
+
+	_, stderr, code = runBeart(t, bin, d.configHome, "issue", "list", "--priority", "asap")
+	if code != 2 {
+		t.Fatalf("unknown priority exit %d, want 2; stderr=%s", code, stderr)
+	}
+}
+
+func cliPageHas(page issueListPageJSON, id string) bool {
+	for _, item := range page.Items {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
 }
