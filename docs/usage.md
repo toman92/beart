@@ -24,6 +24,7 @@ Day-to-day CLI, terminal UI, AI agents, and common workflows.
   - [Command palette](#command-palette)
   - [Filters](#filters)
   - [Live updates](#live-updates)
+  - [Connected mode (TUI)](#connected-mode-tui)
 - [AI agents via MCP](#ai-agents-via-mcp)
   - [Creating agent tokens](#creating-agent-tokens)
   - [Connecting an agent](#connecting-an-agent)
@@ -36,10 +37,13 @@ Day-to-day CLI, terminal UI, AI agents, and common workflows.
   - [Agent-assisted development](#agent-assisted-development)
 - [Backups & restore](#backups--restore)
 - [Do not sync the data directory](#do-not-sync-the-data-directory)
+- [Environment variables](#environment-variables)
 - [Configuration](#configuration)
 - [Diagnostics & logging](#diagnostics--logging)
 - [Troubleshooting](#troubleshooting)
 - [Shared server mode](#connected-mode-shared-server)
+  - [Users (connected mode)](#users-connected-mode)
+  - [Promoting personal data to the server](#promoting-personal-data-to-the-server)
 
 ---
 
@@ -416,6 +420,23 @@ The TUI subscribes to notifications on connect. When an AI agent (or another cli
 
 ---
 
+### Connected mode (TUI)
+
+Point the TUI at a shared `beart-server` instead of the local daemon:
+
+```bash
+export BEART_REMOTE=tls://beart.example.ts.net:8443
+export BEART_TOKEN=YOUR_HUMAN_TOKEN   # a human token, not an agent token
+beart-tui
+```
+
+- The server certificate must be trusted by the system store. The TUI does not skip
+  certificate checks.
+- Token lookup order differs by mode. Full rules: [tui.md §14](tui.md#14-connected-mode-shared-server).
+- Unset `BEART_REMOTE` to return to the local daemon.
+
+---
+
 ## AI agents via MCP
 
 Beart is designed for heavy AI agent use. Agents connect via the MCP (Model Context Protocol) server, which talks to the same local daemon (or shared server) as the CLI and terminal UI — but with the agent's own token and permissions.
@@ -719,6 +740,40 @@ Safe alternatives:
 | Read-only reporting later | Future one-way replica work — not live multi-writer sync |
 
 `beart doctor` warns best-effort if it finds sync markers (e.g. `.stfolder`) under the data dir.
+
+---
+
+## Environment variables
+
+Set these in your shell or in an MCP host's `env` block. Config values in `config.toml` are
+used when a variable is unset. Never paste real token values into tickets or chat.
+
+| Variable | Read by | Purpose | Default |
+|----------|---------|---------|---------|
+| `BEART_REMOTE` | `beart`, `beart-mcp`, `beart-tui` | Connect to a `beart-server` at `tls://host:port` instead of the local socket. | unset (local daemon) |
+| `BEART_AGENT_TOKEN` | `beart`, `beart-mcp`, `beart-tui` | Token for MCP, connected CLI, or TUI use. An agent token for MCP; a human token for interactive use. | unset (falls back to `user_token` in config) |
+| `BEART_TOKEN` | `beart-tui` | Token for the TUI. Order differs by mode; see [tui.md §14](tui.md#14-connected-mode-shared-server). | unset |
+| `BEART_SOCKET_PATH` | `beart`, `beart-mcp`, `beart-tui` | Override the local daemon socket path. | `$XDG_RUNTIME_DIR/local-tracker/core.sock` |
+| `BEART_CONFIG` | `beartd` | Path to `config.toml`. | `~/.config/local-tracker/config.toml` |
+| `BEART_TUI_LOG` | `beart-tui` | Write the TUI log to this file path. | unset (no file log) |
+| `BEART_MCP_LOG` | `beart-mcp` | Write the MCP transport log to this file path. | unset |
+| `BEART_MCP_REQUEST_TIMEOUT` | `beart-mcp` | Per-request timeout (Go duration, e.g. `30s`). | `30s` |
+| `BEART_MCP_PING_TIMEOUT` | `beart-mcp` | Ping timeout for connection health checks. | `2s` |
+| `BEART_MCP_KEEPALIVE_INTERVAL` | `beart-mcp` | Interval between keepalive pings. | `90s` |
+| `BEART_MCP_CONNECT_TIMEOUT` | `beart-mcp` | Timeout for one connect attempt. | `5s` |
+| `BEART_MCP_CONNECT_BUDGET` | `beart-mcp` | Total time budget for reconnecting. | `5s` |
+| `BEART_MCP_CONNECT_BACKOFF` | `beart-mcp` | Initial backoff between connect attempts. | `100ms` |
+| `BEART_LISTEN` | `beart-server` | TLS listen address (`host:port`). Plaintext is refused. | `127.0.0.1:8443` |
+| `BEART_DATA_DIR` | `beart-server` | Data directory (required). | none |
+| `BEART_TENANT` | `beart-server` | Tenant ID (one SQLite database per tenant). | `default` |
+| `BEART_TLS_CERT` | `beart-server` | TLS certificate PEM (required). | none |
+| `BEART_TLS_KEY` | `beart-server` | TLS private key PEM (required, mode 0600). | none |
+| `XDG_CONFIG_HOME` | all | Base for the config directory. | `~/.config` |
+| `XDG_DATA_HOME` | all | Base for the data directory. | `~/.local/share` |
+| `XDG_RUNTIME_DIR` | all | Base for the socket directory. | `/run/user/<uid>` |
+
+`beart-server` flags (`-listen`, `-data-dir`, `-tenant`, `-tls-cert`, `-tls-key`) override the
+matching variables.
 
 ---
 
@@ -1027,3 +1082,45 @@ lag than a local-only install (network + encryption); see [self-host.md](self-ho
 | Raspberry Pi | [self-host-raspberry-pi.md](self-host-raspberry-pi.md) |
 | New laptop / MCP | [connect-remote.md](connect-remote.md) |
 | Move personal DB | [migrate.md](migrate.md) |
+
+### Users (connected mode)
+
+Human users are tokens minted on the server, one per person, so actions are attributed and
+each person can be revoked separately. Run these with `BEART_REMOTE` pointing at the server,
+authenticated with a bootstrap user or admin token:
+
+```bash
+export BEART_REMOTE=tls://beart.example.ts.net:8443
+export BEART_AGENT_TOKEN=YOUR_BOOTSTRAP_USER_TOKEN   # placeholder
+
+beart user add alice                  # prints the new token once; store it securely
+beart user add bob --caps '{"allow":["issue.*","comment.*","project.*"],"deny":[]}'
+beart user list                       # ID, name, kind, enabled
+beart user revoke <user-id>           # disables the user; the row is kept for audit
+beart user rotate-token <user-id>     # replaces the token; prints the new one once
+```
+
+- Without `--caps`, `user add` grants the default human capabilities.
+- `--caps` takes the same JSON shape as actor capabilities (`allow` / `deny` prefix lists);
+  see [security.md §3](security.md#3-capabilities-d-02-d-17).
+- Without `BEART_REMOTE`, these commands target your **local** daemon, not the shared server.
+
+### Promoting personal data to the server
+
+`beart server promote` copies your personal `data.db` into a server tenant. Run it on the
+server host, and stop the personal daemon first:
+
+```bash
+systemctl --user stop beart-daemon
+beart server promote --server-data-dir /var/lib/beart-server --tenant default
+```
+
+- `--server-data-dir` is required and must match the server's `-data-dir`.
+- `--tenant` defaults to `default`.
+- `--source-db` overrides the personal database path (default: from config).
+- `--force` allows replacing an empty bootstrap stub database only. It never overwrites a
+  tenant that already has data.
+- It refuses while the personal daemon socket is still accepting connections, to avoid two
+  writers.
+
+The full procedure, including what to do after the move, is in [migrate.md](migrate.md).

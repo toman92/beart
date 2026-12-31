@@ -129,15 +129,21 @@ func TestRedactToken(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"REDACTED", "bt_****mnop"},
+		{"bt_placeholder_mnop", "bt_****mnop"},
 		{"short", "***"},
 		{"", "***"},
 	}
 
 	for _, tc := range tests {
 		got := redactToken(tc.input)
-		if tc.want == "***" && len(got) != 3 {
-			t.Errorf("redactToken(%q) = %q, want 3 chars", tc.input, got)
+		if tc.want == "***" {
+			if len(got) != 3 {
+				t.Errorf("redactToken(%q) = %q, want 3 chars", tc.input, got)
+			}
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("redactToken(%q) = %q, want %q", tc.input, got, tc.want)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 [Unit]
 Description=Beart connected-mode server (beart-server)
-Documentation=https://github.com/toman92/beart/blob/main/docs/self-host.md
+Documentation=https://github.com/toman92/beart/blob/master/docs/self-host.md
 After=network-online.target
 Wants=network-online.target
 

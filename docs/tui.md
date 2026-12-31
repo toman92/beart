@@ -190,3 +190,32 @@ Filters compose (e.g. project=ENG + label=bug + state=in_progress).
 
 TUI cold start < 150 ms; tiny binary (no toolkit). Documented target in
 [testing.md](testing.md) — local target; not automated in CI today.
+
+## 14. Connected mode (shared server)
+
+Set `BEART_REMOTE` to point the TUI at a `beart-server` instead of the local daemon:
+
+```bash
+export BEART_REMOTE=tls://beart.example.ts.net:8443
+export BEART_TOKEN=YOUR_HUMAN_TOKEN
+beart-tui
+```
+
+- **Scheme:** `tls://host:port` only. Plaintext is refused by the server.
+- **Certificate:** the server certificate must be trusted by the system store. The TUI does
+  not skip verification and has no insecure override.
+- **TLS version:** the client offers TLS 1.2 and above; the server requires TLS 1.3.
+- **Token lookup order** (first non-empty wins):
+
+  | Mode | 1st | 2nd | 3rd |
+  |------|-----|-----|-----|
+  | Connected (`BEART_REMOTE` set) | `BEART_AGENT_TOKEN` | `BEART_TOKEN` | `user_token` in `config.toml` |
+  | Local (`BEART_REMOTE` unset) | `BEART_TOKEN` | `BEART_AGENT_TOKEN` | `user_token` in `config.toml` |
+
+  The TUI exits with an error if none of these is set. The `config.toml` fallback is your
+  **personal** token. When connected, set an explicit token so the personal one is not sent to
+  a shared server.
+- Unset `BEART_REMOTE` to return to the local daemon.
+
+Full variable reference: [usage.md](usage.md#environment-variables). Threat model for remote
+access: [security.md](security.md#12-connected-mode).

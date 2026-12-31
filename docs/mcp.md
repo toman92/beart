@@ -65,14 +65,14 @@ Generate with `beart mcp config --token bt_... --format kilo`. Common Kilo UI is
 
 ## 2. Exposed primitives (v1)
 
-- **Tools** (primary, fine-grained, ~20 — Section 3).
+- **Tools** (primary, fine-grained, 31 — Section 3).
 - **Resources & resource templates** (read-only context — Section 4).
 - **Prompts** (triage/plan-iteration templates) — **roadmap**, not v1.
 
 Fine-grained tools over coarse mega-tools: agents compose; unambiguous JSON schemas
 reduce hallucinated params.
 
-## 3. Tools (v1, ~20)
+## 3. Tools (v1, 31)
 
 Each tool has a clear JSON schema. All write tools accept optional `expected_version`
 (optimistic) + `idempotency_key` (D-28). All list tools return one page + `nextCursor`
@@ -106,6 +106,11 @@ Each tool has a clear JSON schema. All write tools accept optional `expected_ver
 | `create_iteration` | Create an iteration (name, start, end) |
 | `update_iteration` | Update iteration name or dates |
 | `list_activities` | Paginated audit history (by issue or global) |
+| `delete_project` | Soft-delete a project (archived; audit chain preserved) |
+| `delete_issue` | Soft-delete an issue (children re-parented to the grandparent) |
+| `delete_iteration` | Delete an iteration (issues keep their state; `iteration_id` is cleared) |
+| `delete_label` | Delete a label |
+| `delete_comment` | Soft-delete a comment |
 
 > Capability enforcement: the **daemon** is the source of truth (per token). The MCP
 > server registers **31 tools** and `tools/list` returns **all of them**. Capability
