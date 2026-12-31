@@ -973,6 +973,9 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("s / S", "Cycle issue state forward / backward"),
         item("u / Ctrl-z", "Undo last state change"),
         item("a", "Cycle assignee (unassigned → me)"),
+        item("A", "Assign to actor, or unassign"),
+        item("b", "Add blocked-by dependency"),
+        item("B", "Remove blocked-by dependency"),
         item("l", "Toggle label on issue (cycles project labels)"),
         item("p", "Cycle priority"),
         item("d", "Set due date (modal)"),
@@ -1377,6 +1380,19 @@ mod wrap_tests {
         );
         assert!(marquee);
         assert!(line.contains("help") || line.contains("state"));
+    }
+
+    #[test]
+    fn help_lists_cli_parity_actions() {
+        use super::help_overlay_lines;
+        let text: String = help_overlay_lines()
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Assign to actor, or unassign"), "{text}");
+        assert!(text.contains("Add blocked-by dependency"), "{text}");
+        assert!(text.contains("Remove blocked-by dependency"), "{text}");
     }
 
     #[test]

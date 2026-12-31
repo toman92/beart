@@ -73,7 +73,10 @@ Both **vim (hjkl)** and **arrow keys** work for navigation. Single-key actions f
 | Key | Action |
 |-----|--------|
 | `s` | Cycle / set state |
-| `a` | Assign |
+| `a` | Cycle assignee (unassigned → me) |
+| `A` | Assign to an actor handle or ID; empty input unassigns |
+| `b` | Add a blocked-by dependency (prompt for the blocking issue) |
+| `B` | Remove a blocked-by dependency (prompt for the blocking issue) |
 | `l` | Manage labels |
 | `d` | Set due date |
 | `p` | Set priority |

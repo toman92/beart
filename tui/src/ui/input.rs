@@ -268,6 +268,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
             app.cycle_selected_issue_state(true);
         }
         KeyCode::Char('a') => app.cycle_issue_assignee(),
+        KeyCode::Char('A') => app.open_assign_modal(),
+        KeyCode::Char('b') => app.open_blocked_by_add_modal(),
+        KeyCode::Char('B') => app.open_blocked_by_remove_modal(),
         KeyCode::Char('p') => app.cycle_issue_priority(),
         KeyCode::Char('d') => app.open_due_modal(),
         KeyCode::Char('c') => app.open_comment_modal(),

@@ -31,6 +31,9 @@ pub enum FocusPane {
 pub enum TextInputKind {
     DueDate,
     Comment,
+    Assign,
+    BlockedByAdd,
+    BlockedByRemove,
 }
 
 #[derive(Debug, Clone)]
@@ -1151,6 +1154,45 @@ impl App {
         });
     }
 
+    pub fn open_assign_modal(&mut self) {
+        if self.selected_issue().is_none() {
+            self.set_status("Select an issue first".into());
+            return;
+        }
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Assign to actor handle or ID (empty to unassign)".into(),
+            input: String::new(),
+            cursor: 0,
+            kind: TextInputKind::Assign,
+        });
+    }
+
+    pub fn open_blocked_by_add_modal(&mut self) {
+        if self.selected_issue().is_none() {
+            self.set_status("Select an issue first".into());
+            return;
+        }
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Blocked by issue key or ID (that issue blocks this one)".into(),
+            input: String::new(),
+            cursor: 0,
+            kind: TextInputKind::BlockedByAdd,
+        });
+    }
+
+    pub fn open_blocked_by_remove_modal(&mut self) {
+        if self.selected_issue().is_none() {
+            self.set_status("Select an issue first".into());
+            return;
+        }
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Remove blocked-by issue key or ID".into(),
+            input: String::new(),
+            cursor: 0,
+            kind: TextInputKind::BlockedByRemove,
+        });
+    }
+
     pub fn open_comment_modal(&mut self) {
         if self.selected_issue().is_none() {
             self.set_status("Select an issue first".into());
@@ -1366,6 +1408,9 @@ impl App {
             Modal::TextInput(m) => match m.kind {
                 TextInputKind::DueDate => self.submit_due_modal(m.input),
                 TextInputKind::Comment => self.submit_comment_modal(m.input),
+                TextInputKind::Assign => self.submit_assign_modal(m.input),
+                TextInputKind::BlockedByAdd => self.submit_blocked_by_modal(m.input, true),
+                TextInputKind::BlockedByRemove => self.submit_blocked_by_modal(m.input, false),
             },
             Modal::Confirm(_) => {}
             Modal::CreateIssue(_) => self.submit_create_issue(),
@@ -1422,6 +1467,105 @@ impl App {
             format!("{} due → {label}", issue.issue_key),
             |app| app.refresh_selected_issue(),
         );
+    }
+
+    fn submit_assign_modal(&mut self, input: String) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.cancel_modal();
+            return;
+        };
+        let actor = input.trim();
+        let actor_id = if actor.is_empty() {
+            None
+        } else {
+            Some(actor.to_string())
+        };
+        let label = actor_id.clone().unwrap_or_else(|| "unassigned".into());
+        let params = proto::IssueSetAssigneeParams {
+            issue_id: issue.id.clone(),
+            actor_id,
+            idempotency_key: None,
+        };
+        self.modal = Modal::None;
+        self.rpc_mutate_with_status(
+            proto::METHOD_ISSUE_SET_ASSIGNEE,
+            "set assignee",
+            params,
+            format!("{} assignee → {label}", issue.issue_key),
+            |app| app.refresh_selected_issue(),
+        );
+    }
+
+    fn submit_blocked_by_modal(&mut self, input: String, add: bool) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.cancel_modal();
+            return;
+        };
+        let other = input.trim();
+        if other.is_empty() {
+            self.set_status("Enter the blocking issue key or ID".into());
+            return;
+        }
+        let Some(blocker_id) = self.resolve_issue_id(other) else {
+            return;
+        };
+        if blocker_id == issue.id {
+            self.set_status("An issue cannot be blocked by itself".into());
+            return;
+        }
+        // Selected issue is blocked by the entered issue.
+        let (blocking_issue_id, blocked_issue_id) = blocked_by_edge(&issue.id, &blocker_id);
+        self.modal = Modal::None;
+        if add {
+            let params = proto::DependencyAddParams {
+                blocking_issue_id,
+                blocked_issue_id,
+                idempotency_key: None,
+            };
+            self.rpc_mutate_with_status(
+                proto::METHOD_DEPENDENCY_ADD,
+                "add dependency",
+                params,
+                format!("{} blocked by {other}", issue.issue_key),
+                |app| app.refresh_selected_issue(),
+            );
+        } else {
+            let params = proto::DependencyRemoveParams {
+                blocking_issue_id,
+                blocked_issue_id,
+                idempotency_key: None,
+            };
+            self.rpc_mutate_with_status(
+                proto::METHOD_DEPENDENCY_REMOVE,
+                "remove dependency",
+                params,
+                format!("{} no longer blocked by {other}", issue.issue_key),
+                |app| app.refresh_selected_issue(),
+            );
+        }
+    }
+
+    fn resolve_issue_id(&mut self, id_or_key: &str) -> Option<String> {
+        let params = proto::IssueGetParams {
+            issue_id: id_or_key.to_string(),
+        };
+        let params_value = match serde_json::to_value(params) {
+            Ok(value) => value,
+            Err(e) => {
+                self.set_status(format!("Serialization error: {e}"));
+                return None;
+            }
+        };
+        match self
+            .client
+            .call_typed::<proto::IssueGetResult>(proto::METHOD_ISSUE_GET, Some(params_value))
+        {
+            Ok(result) => Some(result.issue.id),
+            Err(e) => {
+                self.handle_client_error("resolve issue", e);
+                None
+            }
+        }
     }
 
     fn submit_comment_modal(&mut self, input: String) {
@@ -2322,4 +2466,22 @@ fn due_date_bounds(qf: &QuickFilter) -> (Option<String>, Option<String>) {
         );
     }
     (None, None)
+}
+
+/// Edge for "selected issue is blocked by blocker".
+/// `blocking_issue_id` is the issue that must finish first.
+pub fn blocked_by_edge(selected_issue_id: &str, blocker_issue_id: &str) -> (String, String) {
+    (blocker_issue_id.to_string(), selected_issue_id.to_string())
+}
+
+#[cfg(test)]
+mod blocked_by_tests {
+    use super::blocked_by_edge;
+
+    #[test]
+    fn blocked_by_edge_points_from_blocker_to_selected() {
+        let (blocking, blocked) = blocked_by_edge("selected", "blocker");
+        assert_eq!(blocking, "blocker");
+        assert_eq!(blocked, "selected");
+    }
 }

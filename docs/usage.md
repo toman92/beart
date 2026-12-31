@@ -430,7 +430,10 @@ Single-key actions on the selected issue:
 | Key | Action |
 |-----|--------|
 | `s` | Cycle / set state |
-| `a` | Assign to an actor |
+| `a` | Cycle assignee (unassigned → me) |
+| `A` | Assign to an actor handle or ID; empty input unassigns |
+| `b` | Add a blocked-by dependency |
+| `B` | Remove a blocked-by dependency |
 | `l` | Manage labels |
 | `d` | Set due date |
 | `p` | Set priority |
