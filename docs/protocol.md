@@ -130,7 +130,8 @@ All list methods accept and return:
   Stable under concurrent inserts (no skips/dupes).
 - **Default page size** 50, **hard max** 200 (clamp; `E_VALIDATION` if larger).
 - **Default sort** `updated_at DESC` with `sequence_number` tiebreaker. Sort is a request
-  param: `updated_at | created_at | priority | due_date`, order `asc | desc`.
+  param: `state_importance | updated_at | created_at | priority | due_date | sequence_number`,
+  order `asc | desc`. Unknown `sort` or `order` values return `E_VALIDATION`.
 - **Filter** params (all optional): `project_id`, `state`, `assignee_id`, `label_id`,
   `priority`, `iteration_id`, `parent_id`, `due_before`, `due_after`, `has_parent`,
   `has_children`, `blocked_by` (bool), `blocking` (bool), `deleted` (bool; default

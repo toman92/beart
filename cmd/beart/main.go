@@ -143,7 +143,7 @@ Config:
 
 Issue CRUD:
   issue create --project <id> --title "..." [flags]
-  issue list [--project <id>] [--state <s>] [flags]
+  issue list [--project <id>] [--state <s>] [--cursor <c>] [--sort <field>] [--order asc|desc] [flags]
   issue get <id-or-key>
   issue update <id> [--title ...] [flags]
   issue state <id> <new-state>
@@ -1183,12 +1183,9 @@ func handleIssueCreate(args []string, jsonOut bool) {
 }
 
 func handleIssueList(args []string, jsonOut bool) {
-	fs := flag.NewFlagSet("issue list", flag.ContinueOnError)
-	projectID := fs.String("project", "", "filter by project ID")
-	state := fs.String("state", "", "filter by state")
-	assigneeID := fs.String("assignee", "", "filter by assignee ID")
-	limit := fs.Int("limit", 50, "max results (1-200)")
-	if err := fs.Parse(args); err != nil {
+	opts, err := parseIssueListArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	}
 
@@ -1199,18 +1196,7 @@ func handleIssueList(args []string, jsonOut bool) {
 	}
 	defer c.Close()
 
-	params := proto.IssueListParams{
-		PageRequest: proto.PageRequest{Limit: *limit},
-	}
-	if *projectID != "" {
-		params.Filter.ProjectID = *projectID
-	}
-	if *state != "" {
-		params.Filter.State = *state
-	}
-	if *assigneeID != "" {
-		params.Filter.AssigneeID = *assigneeID
-	}
+	params := issueListParams(opts, "")
 
 	var result proto.PageResponse[proto.Issue]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1225,7 +1211,7 @@ func handleIssueList(args []string, jsonOut bool) {
 	}
 
 	if jsonOut {
-		printJSON(result)
+		printJSON(issueListJSON(result))
 		return
 	}
 	printTable(

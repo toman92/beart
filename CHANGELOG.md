@@ -11,6 +11,10 @@ an MCP server for AI agents. It can also run as a shared `beart-server` over TLS
 
 ### Added
 
+- **Issue list pagination and sorting (CLI).** `beart issue list` accepts `--cursor`,
+  `--sort`, and `--order`. `--json` still returns `{items, next_cursor}`; `next_cursor`
+  is `null` on the last page. Sort fields match the TUI.
+
 - **Release pipeline.** Pushing a `v*` tag builds `beart`, `beartd`, `beart-mcp`, and
   `beart-tui` for Linux amd64 and arm64, publishes a `SHA256SUMS` file, and creates a GitHub
   Release. Go binaries are static (`CGO_ENABLED=0`).

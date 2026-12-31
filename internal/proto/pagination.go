@@ -1,5 +1,46 @@
 package proto
 
+import "strings"
+
+// Issue list sort fields shared by the TUI, MCP list_issues, and CLI.
+const (
+	IssueSortStateImportance = "state_importance"
+	IssueSortUpdatedAt       = "updated_at"
+	IssueSortCreatedAt       = "created_at"
+	IssueSortPriority        = "priority"
+	IssueSortDueDate         = "due_date"
+	IssueSortSequenceNumber  = "sequence_number"
+)
+
+// IssueListSortFields is the closed set of issue.list sort values.
+var IssueListSortFields = []string{
+	IssueSortStateImportance,
+	IssueSortUpdatedAt,
+	IssueSortCreatedAt,
+	IssueSortPriority,
+	IssueSortDueDate,
+	IssueSortSequenceNumber,
+}
+
+func ValidIssueListSort(sort string) bool {
+	switch sort {
+	case IssueSortStateImportance, IssueSortUpdatedAt, IssueSortCreatedAt,
+		IssueSortPriority, IssueSortDueDate, IssueSortSequenceNumber:
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidIssueListOrder(order string) bool {
+	switch strings.ToLower(order) {
+	case "asc", "desc":
+		return true
+	default:
+		return false
+	}
+}
+
 type PageRequest struct {
 	Limit  int    `json:"limit,omitempty"`
 	Cursor string `json:"cursor,omitempty"`
