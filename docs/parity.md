@@ -1,15 +1,14 @@
 # Issue feature parity
 
-Verified on 2026-12-31 against Beart `master` at `a8badc0` (BRT-151) and the open pull requests listed below. Harbour is [toman92/harbour-beart](https://github.com/toman92/harbour-beart): `main`, plus open PRs [#11](https://github.com/toman92/harbour-beart/pull/11) through [#16](https://github.com/toman92/harbour-beart/pull/16), read from `src/beartclient.cpp`, `src/issuequery.cpp`, and the issue QML. Harbour access was available, so these Harbour cells are from that code.
+Verified on 2026-12-31 against Beart `master` at `bbc09e7` (BRT-150) and the open pull requests listed below. Harbour is [toman92/harbour-beart](https://github.com/toman92/harbour-beart): `main`, plus open PRs [#11](https://github.com/toman92/harbour-beart/pull/11) through [#16](https://github.com/toman92/harbour-beart/pull/16), read from `src/beartclient.cpp`, `src/issuequery.cpp`, and the issue QML. Harbour access was available, so these Harbour cells are from that code.
 
 Cells are `yes`, `no`, or `n/a`. A cell describes `master` / Harbour `main`. The Gap column names the ticket or open PR that covers a missing surface. `n/a` means that surface is not expected to offer the feature.
 
-BRT-151 is merged on `master`: CLI due, labels, iteration, restore, and deleted-issue list.
+BRT-151 and BRT-150 are merged on `master`: CLI due, labels, iteration, restore, deleted-issue list, comment list/add, and dependency list/add/remove.
 
 Open Beart PRs checked:
 
-- [#14 BRT-150](https://github.com/toman92/beart/pull/14): CLI comment list/add and dependency list/add/remove.
-- [#15 BRT-148](https://github.com/toman92/beart/pull/15): TUI assign-to-actor, unassign, blocked-by add/remove, iteration assignment, deleted-issue list, and restore. Branched from #14 because #14 is unmerged.
+- [#15 BRT-148](https://github.com/toman92/beart/pull/15): TUI assign-to-actor, unassign, blocked-by add/remove, iteration assignment, deleted-issue list, and restore.
 
 Open Harbour PRs checked:
 
@@ -55,10 +54,10 @@ Harbour `main` calls `project list`, `issue list` (project, state, limit, cursor
 | Set iteration on create | no | no | yes | no | CLI create has no `--iteration`. CLI update can set an iteration after create. [HBT-26](https://github.com/toman92/harbour-beart/pull/13) sets iteration on an existing issue. |
 | Change or clear iteration | yes | no | yes | no | MCP can set `iteration_id` and ignores an empty value, so it cannot clear. TUI `master` filters by iteration and does not assign one. [BRT-148](https://github.com/toman92/beart/pull/15) adds `i`. [HBT-26](https://github.com/toman92/harbour-beart/pull/13). No MCP ticket found for clear. |
 | Show iteration | yes | no | yes | no | Issue JSON includes `iteration_id`. The TUI detail pane does not print it. [HBT-26](https://github.com/toman92/harbour-beart/pull/13) |
-| List dependencies | yes | yes | yes | no | CLI `master` shows blockers on `issue get`. Dedicated `issue dep list` is [BRT-150](https://github.com/toman92/beart/pull/14). No Harbour ticket found. |
-| Add or remove a dependency | no | no | yes | no | [BRT-150](https://github.com/toman92/beart/pull/14), [BRT-148](https://github.com/toman92/beart/pull/15). No Harbour ticket found. |
-| List comments | no | yes | yes | no | [BRT-150](https://github.com/toman92/beart/pull/14), [HBT-27](https://github.com/toman92/harbour-beart/pull/16) |
-| Add a comment | no | yes | yes | no | [BRT-150](https://github.com/toman92/beart/pull/14), [HBT-27](https://github.com/toman92/harbour-beart/pull/16) |
+| List dependencies | yes | yes | yes | no | CLI `issue get` shows blockers, and `issue dep list` lists them. No Harbour ticket found. |
+| Add or remove a dependency | yes | no | yes | no | [BRT-148](https://github.com/toman92/beart/pull/15) adds `b` and `B`. No Harbour ticket found. |
+| List comments | yes | yes | yes | no | [HBT-27](https://github.com/toman92/harbour-beart/pull/16) |
+| Add a comment | yes | yes | yes | no | [HBT-27](https://github.com/toman92/harbour-beart/pull/16) |
 | Edit or delete a comment | no | no | yes | no | MCP `update_comment` and `delete_comment`. No CLI, TUI, or Harbour ticket found. |
 | Soft-delete an issue | yes | yes | yes | yes | |
 | List deleted issues | yes | no | no | no | [BRT-148](https://github.com/toman92/beart/pull/15) adds `g D`. [HBT-29](https://github.com/toman92/harbour-beart/pull/14) uses `issue deleted`. No MCP list-deleted tool. |
