@@ -1,0 +1,111 @@
+# Release: on tag v*, build the four binaries install.sh expects for linux
+# amd64 and arm64, publish SHA256SUMS, and attach everything to a GitHub Release.
+#
+# Assets (per arch): beart-linux-<arch>, beartd-linux-<arch>,
+#   beart-mcp-linux-<arch>, beart-tui-linux-<arch>, plus SHA256SUMS.
+# No signatures or SLSA provenance are produced yet; SHA256SUMS is the only
+# integrity artifact.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.25.x"
+
+jobs:
+  build:
+    name: build linux-${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - goarch: amd64
+            runner: ubuntu-latest
+          - goarch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install TLS headers for beart-tui
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+
+      - name: Build Go binaries (static, trimpath)
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          GOFLAGS: -trimpath
+        run: |
+          mkdir -p dist
+          for bin in beart beartd beart-mcp; do
+            go build -ldflags='-s -w' -o "dist/${bin}-linux-${GOARCH}" "./cmd/${bin}/"
+          done
+
+      - name: Build beart-tui
+        run: |
+          cargo build --release -p beart-tui
+          cp target/release/beart-tui "dist/beart-tui-linux-${{ matrix.goarch }}"
+
+      - name: Smoke-test binaries
+        run: |
+          for f in dist/*; do
+            file "$f" | grep -q ELF || { echo "not an ELF binary: $f"; exit 1; }
+          done
+          "dist/beart-linux-${{ matrix.goarch }}" --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          expected=8
+          count=$(ls -1 | wc -l)
+          if [ "$count" -ne "$expected" ]; then
+            echo "expected $expected binaries, found $count:"; ls -1; exit 1
+          fi
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Beart $GITHUB_REF_NAME" \
+            --generate-notes

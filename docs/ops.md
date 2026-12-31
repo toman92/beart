@@ -187,13 +187,16 @@ keep method additions **additive** (new optional fields) so older clients keep w
 
 ### Distribution
 
-- **Static binary** releases on GitHub (modernc = pure Go → trivial static builds),
-  Linux amd64 + arm64, with:
-  - SHA-256 checksums (`checksums.txt`)
-  - cosign signatures
-  - SLSA provenance
-- A small install script places the binaries + systemd unit + (optionally) runs
-  `beart init`.
+- **Release binaries**: `.github/workflows/release.yml` runs on every `v*` tag and builds
+  Linux amd64 + arm64 assets `beart-linux-<arch>`, `beartd-linux-<arch>`,
+  `beart-mcp-linux-<arch>`, and `beart-tui-linux-<arch>`. Go binaries are static
+  (`CGO_ENABLED=0`, `-trimpath`; modernc SQLite is pure Go). The workflow publishes them
+  with a `SHA256SUMS` file to a GitHub Release.
+- **Not yet provided:** release signatures (cosign) and SLSA provenance. Do not rely on
+  either. `SHA256SUMS` is served from the same release as the binaries, so it detects
+  corrupted or partial downloads, not a compromised release.
+- `deploy/install.sh` downloads those assets for the chosen tag, verifies them against
+  `SHA256SUMS`, and installs them with the systemd unit (or runs `beart init --systemd`).
 - **Distro packaging** (Arch AUR, Fedora COPR, Debian) — roadmap.
 - **Flatpak avoided** (awkward for a UDS user daemon needing socket/filesystem access).
 
@@ -204,7 +207,7 @@ keep method additions **additive** (new optional fields) so older clients keep w
   restarts the daemon, optionally kills stale `beart-mcp`, runs `beart doctor`.
 - **Installed CLI**: `beart upgrade --bin-dir ./bin [--tui] [--restart-mcp]` after building
   into a directory.
-- **Release install**: re-run `deploy/install.sh` (same safe install path).
+- **Release install**: re-run `deploy/install.sh <new-tag>` (same safe install path).
 - Manual fallback: stop daemon, replace binaries, `systemctl --user start beart-daemon`.
 - Migrations auto-run forward-only on restart (D-08) and **compose across any version
   jump** (all pending migrations run in order) — so v0.1 → v0.5 just works.

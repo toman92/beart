@@ -14,14 +14,21 @@ Upgrades, systemd details, and operator troubleshooting: [deploy/README.md](../d
 Download, inspect, then run (preferred):
 
 ```bash
-curl -sLO https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh
+curl -sLO https://raw.githubusercontent.com/toman92/beart/master/deploy/install.sh
 chmod +x install.sh
 ./install.sh
 ```
 
 One-liner (pipe to bash) is convenient but skips inspection — use only if you trust the URL and TLS path.
 
-The script downloads release binaries into `~/.local/bin/`, installs the user systemd unit, runs `beart init --systemd` if needed, and starts `beart-daemon`.
+The script downloads the release binaries for your architecture (`beart`, `beartd`, `beart-mcp`, and `beart-tui`) into `~/.local/bin/`, verifies them against the release's `SHA256SUMS`, runs `beart init --systemd` if needed, and starts `beart-daemon`.
+
+Options:
+
+- `./install.sh v0.1.0` — pin a release tag (default: `latest`).
+- `./install.sh --no-tui` — skip `beart-tui`. The TUI is installed by default.
+
+Checksums only prove the download matches the release. Release assets are not signed yet (see [ops.md](ops.md#6-versioning-distribution--updates-d-26)).
 
 ## Option B — build from source
 
@@ -29,6 +36,8 @@ The script downloads release binaries into `~/.local/bin/`, installs the user sy
 git clone https://github.com/toman92/beart.git
 cd beart
 
+# Builds beart, beartd, beart-mcp. Pass --tui to also build beart-tui
+# (install.sh installs it by default; upgrade.sh only with --tui).
 ./deploy/upgrade.sh --tui --restart-mcp
 
 # First time only

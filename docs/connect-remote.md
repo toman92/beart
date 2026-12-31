@@ -20,7 +20,7 @@ You need `beart`, `beart-mcp`, and usually `beart-tui`. You do **not** need a ru
 Install like any other machine — **[install.md](install.md)** is canonical — or copy binaries from another machine.
 
 ```bash
-curl -sL https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh | bash
+curl -sL https://raw.githubusercontent.com/toman92/beart/master/deploy/install.sh | bash
 ```
 
 ## 2. Point the CLI at the server

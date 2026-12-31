@@ -55,7 +55,7 @@ Full install options: [docs/install.md](docs/install.md).
 
 ```bash
 # Prefer: download, inspect, then run
-curl -sLO https://raw.githubusercontent.com/toman92/beart/main/deploy/install.sh
+curl -sLO https://raw.githubusercontent.com/toman92/beart/master/deploy/install.sh
 chmod +x install.sh && ./install.sh
 ```
 
