@@ -165,9 +165,9 @@ func TestIssueUpdateParamsJSON(t *testing.T) {
 		arg  string
 		want string
 	}{
-		{"--clear-description", `{"issue_id":"X","description":""}`},
-		{"--description=", `{"issue_id":"X","description":""}`},
-		{"--title=a", `{"issue_id":"X","title":"a"}`},
+		{"--clear-description", `{"issue_id":"X","description":"","labels":null}`},
+		{"--description=", `{"issue_id":"X","description":"","labels":null}`},
+		{"--title=a", `{"issue_id":"X","title":"a","labels":null}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.arg, func(t *testing.T) {

@@ -45,21 +45,21 @@ func TestApplyIssueUpdate(t *testing.T) {
 		{name: "unassign with version", args: []string{"--unassign", "--expected-version=3"}, assigned: true,
 			calls: []string{`issue.set_assignee {"issue_id":"X","expected_version":3}`}},
 		{name: "fields only", args: []string{"--title=a", "--expected-version=3"},
-			calls: []string{`issue.update {"issue_id":"X","title":"a","expected_version":3}`}},
+			calls: []string{`issue.update {"issue_id":"X","title":"a","labels":null,"expected_version":3}`}},
 		{name: "assign and fields", args: []string{"--title=a", "--assignee=bob"}, assigned: true,
 			calls: []string{
 				`issue.set_assignee {"issue_id":"X","actor_id":"bob"}`,
-				`issue.update {"issue_id":"X","title":"a"}`}},
+				`issue.update {"issue_id":"X","title":"a","labels":null}`}},
 		{name: "version carries over to the field update", args: []string{"--clear-description", "--unassign", "--expected-version=3"}, assigned: true,
 			calls: []string{
 				`issue.set_assignee {"issue_id":"X","expected_version":3}`,
-				`issue.update {"issue_id":"X","description":"","expected_version":4}`}},
+				`issue.update {"issue_id":"X","description":"","labels":null,"expected_version":4}`}},
 		{name: "failed assign skips fields", args: []string{"--title=a", "--assignee=bob"}, failOn: proto.MethodIssueSetAssignee,
 			calls: []string{`issue.set_assignee {"issue_id":"X","actor_id":"bob"}`}},
 		{name: "failed fields report the assignment", args: []string{"--title=a", "--assignee=bob"}, failOn: proto.MethodIssueUpdate, assigned: true,
 			calls: []string{
 				`issue.set_assignee {"issue_id":"X","actor_id":"bob"}`,
-				`issue.update {"issue_id":"X","title":"a"}`}},
+				`issue.update {"issue_id":"X","title":"a","labels":null}`}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

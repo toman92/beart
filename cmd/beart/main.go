@@ -145,10 +145,15 @@ Issue CRUD:
   issue create --project <id> --title "..." [flags]
   issue list [--project <id>] [--state <s>] [--cursor <c>] [--sort <field>] [--order asc|desc]
              [--label <name>] [--priority <p>] [--iteration <id>] [--due-soon] [--overdue] [--blocked] [--mine] [flags]
+  issue deleted [--project <id>] [--limit N]
   issue get <id-or-key>
-  issue update <id> [--title ...] [flags]
+  issue update <id> [--title ...] [--due YYYY-MM-DD|--clear-due]
+                    [--iteration <id|name>|--clear-iteration]
+                    [--add-label <name|id>] [--remove-label <name|id>]
+                    [--expected-version N] [flags]
   issue state <id> <new-state>
   issue delete <id>
+  issue restore <id>
 
 Project CRUD:
   project create --name "..." --identifier XX
@@ -1099,7 +1104,7 @@ func redactKey(s string) string {
 
 func handleIssue(args []string, jsonOut bool) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|get|update|state|delete")
+		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|deleted|get|update|state|delete|restore")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -1107,6 +1112,8 @@ func handleIssue(args []string, jsonOut bool) {
 		handleIssueCreate(args[1:], jsonOut)
 	case "list":
 		handleIssueList(args[1:], jsonOut)
+	case "deleted":
+		handleIssueDeleted(args[1:], jsonOut)
 	case "get":
 		handleIssueGet(args[1:], jsonOut)
 	case "update":
@@ -1115,6 +1122,8 @@ func handleIssue(args []string, jsonOut bool) {
 		handleIssueState(args[1:], jsonOut)
 	case "delete":
 		handleIssueDelete(args[1:], jsonOut)
+	case "restore":
+		handleIssueRestore(args[1:], jsonOut)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown issue subcommand: %s\n", args[0])
 		os.Exit(2)
@@ -1288,6 +1297,9 @@ func handleIssueGet(args []string, jsonOut bool) {
 const issueUpdateUsage = `usage: beart issue update <id> [--title=...] [--priority=urgent|high|medium|low|none] [--expected-version=N]
                           [--description=... | --description-stdin | --clear-description]
                           [--assignee=<actor-id|handle> | --unassign]
+                          [--due=YYYY-MM-DD | --clear-due]
+                          [--iteration=<id|name> | --clear-iteration]
+                          [--add-label=<name|id>] [--remove-label=<name|id>]
        beart issue update <id> --state=...`
 
 // issueUpdateOpts holds parsed `issue update` flags. Pointer fields are nil
@@ -1301,7 +1313,20 @@ type issueUpdateOpts struct {
 	DescriptionStdin bool
 	Assignee         *string // actor ID or handle; resolved by the daemon
 	Unassign         bool
+	Due              *string // YYYY-MM-DD, or "" for --clear-due
+	Iteration        *string // iteration ID or name, or "" for --clear-iteration
+	AddLabels        []string
+	RemoveLabels     []string
 	ExpectedVersion  int // 0 when omitted
+}
+
+// stringList is a repeatable string flag (--add-label, --remove-label).
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
 }
 
 // parseIssueUpdateArgs parses and validates `issue update` arguments. It does
@@ -1323,6 +1348,13 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 	clearDescription := fs.Bool("clear-description", false, "clear the description")
 	assignee := fs.String("assignee", "", "assign to an actor ID or handle")
 	unassign := fs.Bool("unassign", false, "clear the assignee")
+	due := fs.String("due", "", "due date (YYYY-MM-DD)")
+	clearDue := fs.Bool("clear-due", false, "clear the due date")
+	iteration := fs.String("iteration", "", "iteration ID or name")
+	clearIteration := fs.Bool("clear-iteration", false, "clear the iteration")
+	var addLabels, removeLabels stringList
+	fs.Var(&addLabels, "add-label", "add a label by name or ID (repeatable)")
+	fs.Var(&removeLabels, "remove-label", "remove a label by name or ID (repeatable)")
 	expectedVersion := fs.Int("expected-version", 0, "fail unless the issue is at this version")
 	if err := fs.Parse(args[1:]); err != nil {
 		return opts, err
@@ -1338,13 +1370,21 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 	set["description-stdin"] = *descriptionStdin
 	set["clear-description"] = *clearDescription
 	set["unassign"] = *unassign
+	set["clear-due"] = *clearDue
+	set["clear-iteration"] = *clearIteration
+	if len(addLabels) > 0 {
+		set["add-label"] = true
+	}
+	if len(removeLabels) > 0 {
+		set["remove-label"] = true
+	}
 
 	if set["state"] {
 		conflict := ""
 		if set["title"] || set["priority"] {
 			conflict = "--title or --priority"
 		} else {
-			for _, name := range []string{"description", "description-stdin", "clear-description", "assignee", "unassign", "expected-version"} {
+			for _, name := range []string{"description", "description-stdin", "clear-description", "assignee", "unassign", "due", "clear-due", "iteration", "clear-iteration", "add-label", "remove-label", "expected-version"} {
 				if set[name] {
 					conflict = "--" + name
 					break
@@ -1374,6 +1414,12 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 	if set["assignee"] && set["unassign"] {
 		return opts, errors.New("--assignee and --unassign are mutually exclusive")
 	}
+	if set["due"] && set["clear-due"] {
+		return opts, errors.New("--due and --clear-due are mutually exclusive")
+	}
+	if set["iteration"] && set["clear-iteration"] {
+		return opts, errors.New("--iteration and --clear-iteration are mutually exclusive")
+	}
 	if set["assignee"] {
 		if strings.TrimSpace(*assignee) == "" {
 			return opts, errors.New("assignee cannot be empty (use --unassign to clear it)")
@@ -1381,6 +1427,34 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 		opts.Assignee = assignee
 	}
 	opts.Unassign = set["unassign"]
+	if set["due"] {
+		if err := validateCLIDueDate(*due); err != nil {
+			return opts, err
+		}
+		opts.Due = due
+	}
+	if set["clear-due"] {
+		empty := ""
+		opts.Due = &empty
+	}
+	if set["iteration"] {
+		if strings.TrimSpace(*iteration) == "" {
+			return opts, errors.New("iteration cannot be empty (use --clear-iteration to clear it)")
+		}
+		opts.Iteration = iteration
+	}
+	if set["clear-iteration"] {
+		empty := ""
+		opts.Iteration = &empty
+	}
+	opts.AddLabels = addLabels
+	opts.RemoveLabels = removeLabels
+	if err := checkLabelFlagValues(opts.AddLabels, "--add-label"); err != nil {
+		return opts, err
+	}
+	if err := checkLabelFlagValues(opts.RemoveLabels, "--remove-label"); err != nil {
+		return opts, err
+	}
 	if set["expected-version"] {
 		if *expectedVersion < 1 {
 			return opts, errors.New("--expected-version must be >= 1")
@@ -1411,7 +1485,8 @@ func parseIssueUpdateArgs(args []string) (issueUpdateOpts, error) {
 		opts.DescriptionStdin = true
 	}
 
-	if descriptionFlags == 0 && !set["title"] && !set["priority"] && !set["assignee"] && !set["unassign"] {
+	if descriptionFlags == 0 && !set["title"] && !set["priority"] && !set["assignee"] && !set["unassign"] &&
+		opts.Due == nil && opts.Iteration == nil && len(opts.AddLabels) == 0 && len(opts.RemoveLabels) == 0 {
 		return opts, errors.New("no fields to update")
 	}
 	return opts, nil
@@ -1425,6 +1500,8 @@ func buildIssueUpdateParams(opts issueUpdateOpts, stdin io.Reader) (proto.IssueU
 		Title:           opts.Title,
 		Description:     opts.Description,
 		Priority:        opts.Priority,
+		DueDate:         opts.Due,
+		IterationID:     opts.Iteration,
 		ExpectedVersion: opts.ExpectedVersion,
 	}
 	if opts.DescriptionStdin {
@@ -1497,7 +1574,7 @@ func applyIssueUpdate(ctx context.Context, c rpcCaller, opts issueUpdateOpts, pa
 			return issue, false, err
 		}
 		assigned = true
-		if params.Title == nil && params.Description == nil && params.Priority == nil {
+		if !issueUpdateHasFields(params) {
 			return issue, assigned, nil
 		}
 		if opts.ExpectedVersion > 0 {
@@ -1556,6 +1633,11 @@ func handleIssueUpdate(args []string, jsonOut bool) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	if err := resolveIssueUpdate(ctx, c, opts, &params); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %s\n", formatIssueUpdateError(err))
+		os.Exit(1)
+	}
 
 	result, assigned, err := applyIssueUpdate(ctx, c, opts, params)
 	if err != nil {
