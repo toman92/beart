@@ -310,7 +310,15 @@ func (h *CoreHandler) buildIssueTree(rdb *sql.DB, issueID string, depth, maxDept
 func (h *CoreHandler) handleIssueList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.IssueListParams
 	if req.Params != nil {
-		_ = json.Unmarshal(req.Params, &params)
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return nil, proto.ErrValidation("params", "invalid JSON")
+		}
+	}
+	if params.Sort != "" && !proto.ValidIssueListSort(params.Sort) {
+		return nil, proto.ErrValidation("sort", "must be one of: state_importance, updated_at, created_at, priority, due_date, sequence_number")
+	}
+	if params.Order != "" && !proto.ValidIssueListOrder(params.Order) {
+		return nil, proto.ErrValidation("order", "must be asc or desc")
 	}
 	maxLimit := params.Limit
 	if maxLimit <= 0 || maxLimit > 200 {

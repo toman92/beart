@@ -128,6 +128,14 @@ beart issue list --project <id> --state in_progress
 beart issue list --assignee <id>
 beart issue list --json
 
+# Paginate and sort. `--json` keeps the existing object shape `{items, next_cursor}`.
+# `next_cursor` is a string while more pages exist and JSON null on the last page.
+# Harbour should read `items` and pass `next_cursor` back as `--cursor`.
+beart issue list --json --limit 50
+beart issue list --json --limit 50 --cursor <next_cursor>
+beart issue list --sort sequence_number --order asc
+beart issue list --sort state_importance --order desc
+
 # Get a single issue (shows the assignee's name or "Unassigned"; --json adds refs)
 beart issue get <issue-id>
 beart issue get ENG-104
@@ -165,6 +173,8 @@ beart issue update <issue-id> --parent <new-parent-id>
 **Assignee**: each issue has at most one; `--assignee` replaces the current one. `--assignee` and `--unassign` are mutually exclusive, and neither combines with `--state`. The daemon resolves handles, so agent tokens can assign by handle without being able to list actors. An unknown, ambiguous (several actors share the name, including revoked ones: use the actor ID), or disabled/revoked assignee is an error (exit 1). When combined with other fields, the assignee is changed first, as a separate write: if the field update then fails, the assignee change stays and the CLI says so.
 
 `issue get` and `issue list` show the assignee's name, or `Unassigned`. With `--json` that is `assignee_name`, next to `assignee_id`, which is omitted when nobody is assigned.
+
+`issue list --json` returns `{ "items": [ ... ], "next_cursor": "<id>" }` (the same object the CLI already printed). On the last page `next_cursor` is `null`. This is not a bare array: existing consumers that read `items` keep working, and Harbour can page with `--cursor`. `--sort` accepts the same six fields as the TUI: `state_importance`, `updated_at`, `created_at`, `priority`, `due_date`, `sequence_number`. `--order` is `asc` or `desc`. Omitting `--sort` and `--order` keeps the previous default (`updated_at` descending, `sequence_number` as the tiebreaker). Unknown `--sort` or `--order` values exit 2.
 
 **States**: `backlog` → `todo` → `in_progress` → `review` → `done`
 
