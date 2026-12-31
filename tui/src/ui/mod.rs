@@ -656,6 +656,7 @@ fn build_compact_summary(app: &App) -> String {
         View::Blocked => "Blk",
         View::Search => "Srch",
         View::Activity => "Act",
+        View::Deleted => "Del",
     };
     format!(" {view}·{}", app.issues.len())
 }
@@ -686,6 +687,7 @@ fn build_status_summary(app: &App) -> String {
         View::Blocked => "Blocked",
         View::Search => "Search",
         View::Activity => "Activity",
+        View::Deleted => "Deleted",
     };
 
     let mut summary = format!(" {view_name} · {} issues", app.issues.len());
@@ -956,6 +958,7 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("g m", "Mine (assigned to you)"),
         item("g k", "Blocked filter"),
         item("g A", "Global activity feed (j/k scroll, ] load more)"),
+        item("g D", "Deleted issues"),
         Line::from(""),
         section("Filters (press f, then key)"),
         item("f x", "Clear filters, return to all issues"),
@@ -973,9 +976,14 @@ fn help_overlay_lines() -> Vec<Line<'static>> {
         item("s / S", "Cycle issue state forward / backward"),
         item("u / Ctrl-z", "Undo last state change"),
         item("a", "Cycle assignee (unassigned → me)"),
+        item("A", "Assign to actor, or unassign"),
+        item("b", "Add blocked-by dependency"),
+        item("B", "Remove blocked-by dependency"),
         item("l", "Toggle label on issue (cycles project labels)"),
         item("p", "Cycle priority"),
         item("d", "Set due date (modal)"),
+        item("i", "Set iteration, or clear"),
+        item("R", "Restore a deleted issue"),
         item("c", "Add comment (modal)"),
         item("x", "Delete issue (confirm)"),
         item(
@@ -1377,6 +1385,22 @@ mod wrap_tests {
         );
         assert!(marquee);
         assert!(line.contains("help") || line.contains("state"));
+    }
+
+    #[test]
+    fn help_lists_cli_parity_actions() {
+        use super::help_overlay_lines;
+        let text: String = help_overlay_lines()
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Assign to actor, or unassign"), "{text}");
+        assert!(text.contains("Add blocked-by dependency"), "{text}");
+        assert!(text.contains("Remove blocked-by dependency"), "{text}");
+        assert!(text.contains("Set iteration, or clear"), "{text}");
+        assert!(text.contains("Restore a deleted issue"), "{text}");
+        assert!(text.contains("Deleted issues"), "{text}");
     }
 
     #[test]

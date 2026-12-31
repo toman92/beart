@@ -73,7 +73,13 @@ Both **vim (hjkl)** and **arrow keys** work for navigation. Single-key actions f
 | Key | Action |
 |-----|--------|
 | `s` | Cycle / set state |
-| `a` | Assign |
+| `a` | Cycle assignee (unassigned → me) |
+| `A` | Assign to an actor handle or ID; empty input unassigns |
+| `b` | Add a blocked-by dependency (prompt for the blocking issue) |
+| `B` | Remove a blocked-by dependency (prompt for the blocking issue) |
+| `i` | Set iteration by ID or name; empty input clears |
+| `R` | Restore a deleted issue by key or ID |
+| `g D` | List deleted issues |
 | `l` | Manage labels |
 | `d` | Set due date |
 | `p` | Set priority |
