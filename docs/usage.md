@@ -127,6 +127,8 @@ beart issue list
 beart issue list --project <id> --state in_progress
 beart issue list --assignee <id>
 beart issue list --json
+beart issue list --sort priority --order desc                 # sort: state_importance, updated_at, created_at, priority, due_date, sequence_number
+beart issue list --limit 50 --cursor <next_cursor>            # next page; the text output prints the cursor when more results exist
 
 # Get a single issue (shows the assignee's name or "Unassigned"; --json adds refs)
 beart issue get <issue-id>

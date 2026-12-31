@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -143,7 +144,7 @@ Config:
 
 Issue CRUD:
   issue create --project <id> --title "..." [flags]
-  issue list [--project <id>] [--state <s>] [flags]
+  issue list [--project <id>] [--state <s>] [--cursor <c>] [--sort <field>] [--order asc|desc] [flags]
   issue get <id-or-key>
   issue update <id> [--title ...] [flags]
   issue state <id> <new-state>
@@ -1188,7 +1189,15 @@ func handleIssueList(args []string, jsonOut bool) {
 	state := fs.String("state", "", "filter by state")
 	assigneeID := fs.String("assignee", "", "filter by assignee ID")
 	limit := fs.Int("limit", 50, "max results (1-200)")
+	cursor := fs.String("cursor", "", "continue from a next_cursor returned by a previous page")
+	sortField := fs.String("sort", "", "sort field: "+strings.Join(issueListSortFields, ", "))
+	order := fs.String("order", "", "sort direction: asc or desc")
 	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	sortVal, orderVal, err := parseIssueListSortOrder(*sortField, *order)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	}
 
@@ -1200,7 +1209,12 @@ func handleIssueList(args []string, jsonOut bool) {
 	defer c.Close()
 
 	params := proto.IssueListParams{
-		PageRequest: proto.PageRequest{Limit: *limit},
+		PageRequest: proto.PageRequest{
+			Limit:  *limit,
+			Cursor: *cursor,
+			Sort:   sortVal,
+			Order:  orderVal,
+		},
 	}
 	if *projectID != "" {
 		params.Filter.ProjectID = *projectID
@@ -1234,6 +1248,36 @@ func handleIssueList(args []string, jsonOut bool) {
 			return []string{i.IssueKey, i.Title, i.State, i.Priority, i.AssigneeName}
 		}),
 	)
+	if result.NextCursor != "" {
+		fmt.Printf("\nMore results: beart issue list --cursor %s\n", result.NextCursor)
+	}
+}
+
+// issueListSortFields are the sort fields `issue list --sort` accepts. They match
+// the TUI's sort keys. The daemon silently falls back to updated_at for anything
+// else, so the CLI rejects unknown values instead.
+var issueListSortFields = []string{"state_importance", "updated_at", "created_at", "priority", "due_date", "sequence_number"}
+
+// parseIssueListSortOrder validates --sort and --order and returns the values for
+// the daemon request. Empty values mean "server default".
+func parseIssueListSortOrder(sortField, order string) (string, string, error) {
+	var sortVal, orderVal string
+	if sortField != "" {
+		if !slices.Contains(issueListSortFields, sortField) {
+			return "", "", fmt.Errorf("unknown --sort %q (want one of: %s)", sortField, strings.Join(issueListSortFields, ", "))
+		}
+		sortVal = sortField
+	}
+	switch strings.ToLower(order) {
+	case "":
+	case "asc":
+		orderVal = "ASC"
+	case "desc":
+		orderVal = "DESC"
+	default:
+		return "", "", fmt.Errorf("unknown --order %q (want asc or desc)", order)
+	}
+	return sortVal, orderVal, nil
 }
 
 // fillAssigneeName makes AssigneeName always displayable: "Unassigned" without
