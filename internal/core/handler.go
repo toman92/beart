@@ -148,7 +148,7 @@ func (h *CoreHandler) handleSessionPing(ctx context.Context, rc proto.RequestCon
 
 func (h *CoreHandler) handleDaemonStatus(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	return reply(map[string]interface{}{
-		"version": "0.1.0",
+		"version": "0.2.1",
 		"healthy": true,
 	})
 }

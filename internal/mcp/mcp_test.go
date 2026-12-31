@@ -515,7 +515,7 @@ func TestInitializeResult(t *testing.T) {
 	if result.ServerInfo.Name != "beart-mcp" {
 		t.Errorf("unexpected server name: %s", result.ServerInfo.Name)
 	}
-	if result.ServerInfo.Version != "0.1.0" {
+	if result.ServerInfo.Version != "0.2.1" {
 		t.Errorf("unexpected server version: %s", result.ServerInfo.Version)
 	}
 	if result.Capabilities.Tools == nil {

@@ -8,7 +8,7 @@ import (
 const (
 	MCPProtocolVersion = "2024-11-05"
 	ServerName         = "beart-mcp"
-	ServerVersion      = "0.1.0"
+	ServerVersion      = "0.2.1"
 )
 
 type ContentBlock struct {

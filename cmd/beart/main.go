@@ -29,7 +29,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const version = "0.1.0"
+const version = "0.2.1"
 
 func main() {
 	jsonOut, args := extractFlags(os.Args[1:])
