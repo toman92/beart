@@ -68,7 +68,7 @@ const (
 	MethodUserAdd         = "user.add"
 	MethodUserList        = "user.list"
 	MethodUserRevoke      = "user.revoke"
-	MethodUserRotateToken = "user.rotate_token"
+	MethodUserRotateToken = "user.rotate_token" // #nosec G101 -- RPC method name, not a credential
 )
 
 const (
