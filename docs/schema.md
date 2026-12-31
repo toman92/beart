@@ -283,7 +283,7 @@ it), `change_iteration`, `add_dependency`, `remove_dependency`, `add_label`,
 `delete_comment`, `delete_issue` (soft), `restore_issue`, `reparent`,
 `create_project`, `delete_project` (soft), `create_iteration`, `delete_iteration`,
 `create_label`, `delete_label`, `agent_token_issued`, `agent_revoked`,
-`chain_genesis`.
+`agent_token_rotated`, `human_token_rotated`, `chain_genesis`.
 
 ## Derived fields (not stored)
 

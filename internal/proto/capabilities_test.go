@@ -29,9 +29,19 @@ func TestDefaultAgentCapabilities_AdminOpsDenied(t *testing.T) {
 		MethodAgentAdd, MethodAgentUpdate, MethodAuditVerify,
 		MethodDaemonStatus, MethodDaemonBackup,
 		MethodUserAdd, MethodUserRevoke,
+		MethodAgentRotateToken, MethodUserRotateToken,
 	} {
 		if caps.IsAllowed(method) {
 			t.Errorf("default agent should not call %s", method)
+		}
+	}
+}
+
+func TestDefaultHumanCapabilities_RotateTokenAllowed(t *testing.T) {
+	caps := DefaultHumanCapabilities()
+	for _, method := range []string{MethodAgentRotateToken, MethodUserRotateToken} {
+		if !caps.IsAllowed(method) {
+			t.Errorf("default human cannot call %s", method)
 		}
 	}
 }

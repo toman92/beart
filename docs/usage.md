@@ -440,6 +440,9 @@ beart agent list
 
 # Revoke an agent (disables, preserves audit history)
 beart agent revoke <agent-id>
+
+# Replace an agent's token (same agent, old token stops working immediately)
+beart agent rotate-token <agent-id>
 ```
 
 ### Connecting an agent

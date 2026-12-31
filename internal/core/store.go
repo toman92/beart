@@ -995,6 +995,13 @@ func (s *Store) RevokeActor(q Querier, id string) error {
 	return err
 }
 
+// RotateActorToken replaces the token hash, so the previous token stops matching.
+func (s *Store) RotateActorToken(q Querier, id, tokenHash string) error {
+	now := NowMS()
+	_, err := q.Exec("UPDATE actors SET token_hash = ?, updated_at = ? WHERE id = ?", tokenHash, now, id)
+	return err
+}
+
 func (s *Store) UpdateActor(q Querier, id string, updates map[string]interface{}) error {
 	set := ""
 	args := []interface{}{}
