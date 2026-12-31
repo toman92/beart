@@ -22,7 +22,7 @@ import (
 
 const (
 	Name    = "beart-server"
-	Version = "0.1.0"
+	Version = "0.2.1"
 )
 
 // Config for a connected-mode beart-server instance.

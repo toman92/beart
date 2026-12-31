@@ -13,7 +13,7 @@ type TokenValidator func(ctx context.Context, tokenHash string) (proto.Actor, er
 
 const (
 	ServerName    = "beartd"
-	ServerVersion = "0.1.0"
+	ServerVersion = "0.2.1"
 )
 
 func (c *connection) serverInfoName() string {

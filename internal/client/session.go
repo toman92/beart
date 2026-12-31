@@ -62,7 +62,7 @@ func handshake(ctx context.Context, c *conn, token string, protocolVersion int) 
 		ProtocolVersion: protocolVersion,
 		Client: ClientInfo{
 			Name:    "beart-client",
-			Version: "0.1.0",
+			Version: "0.2.1",
 		},
 		Token: token,
 	}
