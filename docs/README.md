@@ -8,6 +8,7 @@ Start here. This map is short on purpose.
 |-----------|--------|
 | First install on **one** PC | [install.md](install.md) |
 | Everyday CLI / terminal UI / agents | [usage.md](usage.md) |
+| Which issue features each client supports | [parity.md](parity.md) |
 | Shared server on a **VPS or Docker** | [self-host.md](self-host.md) |
 | Shared server on a **Raspberry Pi** (home) | [self-host-raspberry-pi.md](self-host-raspberry-pi.md) |
 | **New laptop** joining a server that already exists | [connect-remote.md](connect-remote.md) |
