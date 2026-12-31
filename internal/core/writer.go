@@ -1411,6 +1411,19 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID s
 	}
 	blockingID := blocking.ID
 	blockedID := blocked.ID
+	if blockingID == blockedID {
+		return nil, proto.ErrValidation("blocked_issue_id", "an issue cannot depend on itself")
+	}
+	exists, err := w.store.DependencyExists(tx, blockingID, blockedID)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	if exists {
+		return nil, proto.NewError(proto.CodeConflict, "dependency already exists", map[string]any{
+			"blocking_issue_id": blockingID,
+			"blocked_issue_id":  blockedID,
+		})
+	}
 
 	wouldCycle, _, err := CheckCycle(tx, blockingID, blockedID, DefaultDepthCap)
 	if err != nil {
@@ -1424,6 +1437,12 @@ func (w *Writer) execDependencyAdd(tx *sql.Tx, params json.RawMessage, actorID s
 		return nil, proto.ErrCycleDetected(blockingID, blockedID)
 	}
 	if err := w.store.AddDependency(tx, blockingID, blockedID); err != nil {
+		if isUniqueConstraint(err) {
+			return nil, proto.NewError(proto.CodeConflict, "dependency already exists", map[string]any{
+				"blocking_issue_id": blockingID,
+				"blocked_issue_id":  blockedID,
+			})
+		}
 		return nil, toRPC(err)
 	}
 	now := NowMS()
@@ -1460,6 +1479,13 @@ func (w *Writer) execDependencyRemove(tx *sql.Tx, params json.RawMessage, actorI
 	blockingID := blocking.ID
 	blockedID := blocked.ID
 
+	exists, err := w.store.DependencyExists(tx, blockingID, blockedID)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	if !exists {
+		return nil, proto.ErrNotFound("dependency", blockingID+"->"+blockedID)
+	}
 	if err := w.store.RemoveDependency(tx, blockingID, blockedID); err != nil {
 		return nil, toRPC(err)
 	}
@@ -1514,6 +1540,9 @@ func (w *Writer) execCommentAdd(tx *sql.Tx, params json.RawMessage, actorID stri
 	}
 	if err := w.store.CreateComment(tx, comment); err != nil {
 		return nil, toRPC(err)
+	}
+	if actor, err := w.store.GetActor(tx, p.AuthorID); err == nil {
+		comment.AuthorName = actor.Name
 	}
 	act := &proto.Activity{
 		ID:           NewUUIDv7(),

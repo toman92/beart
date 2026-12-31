@@ -69,6 +69,8 @@ func main() {
 		handleConfig(args[1:], jsonOut)
 	case "issue":
 		handleIssue(args[1:], jsonOut)
+	case "comment":
+		handleComment(args[1:], jsonOut)
 	case "project":
 		handleProject(args[1:], jsonOut)
 	case "label":
@@ -154,6 +156,13 @@ Issue CRUD:
   issue state <id> <new-state>
   issue delete <id>
   issue restore <id>
+  issue dep list ISSUE
+  issue dep add ISSUE --blocked-by OTHER
+  issue dep remove ISSUE --blocked-by OTHER
+
+Comments:
+  comment list ISSUE [--limit N] [--cursor C]
+  comment add ISSUE --body TEXT|--body-file F
 
 Project CRUD:
   project create --name "..." --identifier XX
@@ -1105,6 +1114,7 @@ func redactKey(s string) string {
 func handleIssue(args []string, jsonOut bool) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|deleted|get|update|state|delete|restore")
+		fmt.Fprintln(os.Stderr, "usage: beart issue create|list|get|update|state|delete|dep")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -1124,6 +1134,8 @@ func handleIssue(args []string, jsonOut bool) {
 		handleIssueDelete(args[1:], jsonOut)
 	case "restore":
 		handleIssueRestore(args[1:], jsonOut)
+	case "dep":
+		handleIssueDep(args[1:], jsonOut)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown issue subcommand: %s\n", args[0])
 		os.Exit(2)

@@ -10,6 +10,8 @@ import (
 	"github.com/toman92/beart/internal/proto"
 )
 
+var errUnknownCommentCursor = fmt.Errorf("unknown comment cursor")
+
 type Querier interface {
 	Exec(query string, args ...interface{}) (sql.Result, error)
 	Query(query string, args ...interface{}) (*sql.Rows, error)
@@ -472,12 +474,14 @@ func (s *Store) GetIssueChildren(q Querier, parentID string) ([]*proto.Issue, er
 	return scanIssues(rows)
 }
 
+// GetIssueBlocking returns issues that issueID blocks (rows where issueID is the blocker).
 func (s *Store) GetIssueBlocking(q Querier, issueID string) ([]*proto.Issue, error) {
 	rows, err := q.Query(
 		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
-		 FROM issue_dependencies d JOIN issues i ON i.id = d.blocking_issue_id
+		 FROM issue_dependencies d JOIN issues i ON i.id = d.blocked_issue_id
 		 LEFT JOIN actors a ON a.id = i.assignee_id
-		 WHERE d.blocked_issue_id = ? AND i.deleted_at IS NULL`, issueID,
+		 WHERE d.blocking_issue_id = ? AND i.deleted_at IS NULL
+		 ORDER BY i.issue_key`, issueID,
 	)
 	if err != nil {
 		return nil, err
@@ -486,12 +490,14 @@ func (s *Store) GetIssueBlocking(q Querier, issueID string) ([]*proto.Issue, err
 	return scanIssues(rows)
 }
 
+// GetIssueBlockedBy returns issues that block issueID (rows where issueID is blocked).
 func (s *Store) GetIssueBlockedBy(q Querier, issueID string) ([]*proto.Issue, error) {
 	rows, err := q.Query(
 		`SELECT i.id, i.project_id, i.iteration_id, i.parent_id, i.sequence_number, i.issue_key, i.title, i.description, i.state, i.priority, i.assignee_id, i.due_date, i.version, i.deleted_at, i.deleted_by, i.created_at, i.updated_at, a.name
-		 FROM issue_dependencies d JOIN issues i ON i.id = d.blocked_issue_id
+		 FROM issue_dependencies d JOIN issues i ON i.id = d.blocking_issue_id
 		 LEFT JOIN actors a ON a.id = i.assignee_id
-		 WHERE d.blocking_issue_id = ? AND i.deleted_at IS NULL`, issueID,
+		 WHERE d.blocked_issue_id = ? AND i.deleted_at IS NULL
+		 ORDER BY i.issue_key`, issueID,
 	)
 	if err != nil {
 		return nil, err
@@ -751,6 +757,15 @@ func (s *Store) AddDependency(q Querier, blockingID, blockedID string) error {
 	return err
 }
 
+func (s *Store) DependencyExists(q Querier, blockingID, blockedID string) (bool, error) {
+	var n int
+	err := q.QueryRow(
+		"SELECT COUNT(*) FROM issue_dependencies WHERE blocking_issue_id = ? AND blocked_issue_id = ?",
+		blockingID, blockedID,
+	).Scan(&n)
+	return n > 0, err
+}
+
 func (s *Store) RemoveDependency(q Querier, blockingID, blockedID string) error {
 	_, err := q.Exec("DELETE FROM issue_dependencies WHERE blocking_issue_id = ? AND blocked_issue_id = ?",
 		blockingID, blockedID)
@@ -850,13 +865,15 @@ func (s *Store) CreateComment(q Querier, c *proto.IssueComment) error {
 
 func (s *Store) GetComment(q Querier, id string) (*proto.IssueComment, error) {
 	var c proto.IssueComment
+	var authorName sql.NullString
 	err := q.QueryRow(
-		`SELECT id, issue_id, author_id, body, version, created_at, updated_at
-		 FROM issue_comments WHERE id = ?`, id,
-	).Scan(&c.ID, &c.IssueID, &c.AuthorID, &c.Body, &c.Version, &c.CreatedAt, &c.UpdatedAt)
+		`SELECT c.id, c.issue_id, c.author_id, a.name, c.body, c.version, c.created_at, c.updated_at
+		 FROM issue_comments c LEFT JOIN actors a ON a.id = c.author_id WHERE c.id = ?`, id,
+	).Scan(&c.ID, &c.IssueID, &c.AuthorID, &authorName, &c.Body, &c.Version, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
+	c.AuthorName = authorName.String
 	return &c, nil
 }
 
@@ -886,14 +903,32 @@ func (s *Store) DeleteComment(q Querier, id string) error {
 	return err
 }
 
-func (s *Store) ListComments(q Querier, issueID string, limit int) ([]*proto.IssueComment, error) {
-	if limit <= 0 || limit > 200 {
+func (s *Store) ListComments(q Querier, issueID string, limit int, cursor string) ([]*proto.IssueComment, error) {
+	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := q.Query(
-		`SELECT id, issue_id, author_id, body, version, created_at, updated_at
-		 FROM issue_comments WHERE issue_id = ? ORDER BY created_at LIMIT ?`, issueID, limit,
-	)
+	query := `SELECT c.id, c.issue_id, c.author_id, a.name, c.body, c.version, c.created_at, c.updated_at
+		 FROM issue_comments c LEFT JOIN actors a ON a.id = c.author_id
+		 WHERE c.issue_id = ?`
+	args := []any{issueID}
+	if cursor != "" {
+		var createdAt, id string
+		err := q.QueryRow(
+			"SELECT created_at, id FROM issue_comments WHERE id = ? AND issue_id = ?",
+			cursor, issueID,
+		).Scan(&createdAt, &id)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				return nil, errUnknownCommentCursor
+			}
+			return nil, err
+		}
+		query += ` AND (c.created_at > ? OR (c.created_at = ? AND c.id > ?))`
+		args = append(args, createdAt, createdAt, id)
+	}
+	query += ` ORDER BY c.created_at, c.id LIMIT ?`
+	args = append(args, limit)
+	rows, err := q.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -901,9 +936,11 @@ func (s *Store) ListComments(q Querier, issueID string, limit int) ([]*proto.Iss
 	var comments []*proto.IssueComment
 	for rows.Next() {
 		var c proto.IssueComment
-		if err := rows.Scan(&c.ID, &c.IssueID, &c.AuthorID, &c.Body, &c.Version, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		var authorName sql.NullString
+		if err := rows.Scan(&c.ID, &c.IssueID, &c.AuthorID, &authorName, &c.Body, &c.Version, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
+		c.AuthorName = authorName.String
 		comments = append(comments, &c)
 	}
 	return comments, rows.Err()

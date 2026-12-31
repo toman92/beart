@@ -58,13 +58,14 @@ type Label struct {
 }
 
 type IssueComment struct {
-	ID        string `json:"id"`
-	IssueID   string `json:"issue_id"`
-	AuthorID  string `json:"author_id"`
-	Body      string `json:"body"`
-	Version   int    `json:"version"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID         string `json:"id"`
+	IssueID    string `json:"issue_id"`
+	AuthorID   string `json:"author_id"`
+	AuthorName string `json:"author_name,omitempty"`
+	Body       string `json:"body"`
+	Version    int    `json:"version"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 type Activity struct {

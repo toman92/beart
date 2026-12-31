@@ -187,7 +187,13 @@ beart issue delete <issue-id>
 beart issue deleted --project <project-id>
 beart issue deleted --project ENG --json
 
-# Restore a soft-deleted issue
+# Comments and dependencies
+beart comment list <issue-id> --json
+beart comment add <issue-id> --body "Looks good"
+beart issue dep list <issue-id> --json
+beart issue dep add <issue-id> --blocked-by <other-id>
+
+# Restore
 beart issue restore <issue-id>
 beart issue restore <issue-id> --json
 
@@ -267,18 +273,25 @@ Iteration status is derived from dates:
 
 ### Dependencies
 
-Dependencies form a directed acyclic graph (DAG). "A blocks B" means B can't proceed until A is done.
+Dependencies form a directed acyclic graph (DAG). "A blocks B" means B can't proceed until A is done. The CLI flag is `--blocked-by`: `beart issue dep add B --blocked-by A` stores A as a blocker of B.
 
 ```bash
-# Add: issue A blocks issue B (B is blocked by A)
-beart dependency add --blocking <issue-a-id> --blocked <issue-b-id>
+# B is blocked by A (A blocks B)
+beart issue dep add <issue-b-id> --blocked-by <issue-a-id>
+beart issue dep add ENG-105 --blocked-by ENG-104 --json
 
-# Remove a dependency
-beart dependency remove --blocking <issue-a-id> --blocked <issue-b-id>
+# Remove that edge
+beart issue dep remove ENG-105 --blocked-by ENG-104
 
-# List dependencies for an issue
-beart dependency list <issue-id>
+# List both directions for an issue
+beart issue dep list ENG-105 --json
 ```
+
+`issue dep list --json` returns `{ "issue_id", "issue_key", "blocked_by": [...], "blocking": [...] }`. Each entry has `id`, `issue_key`, `title`, and `state`. `blocked_by` is the issues that block this one; `blocking` is the issues this one blocks.
+
+`issue dep add|remove --json` returns `{ "issue_id", "issue_key", "blocked_by_id", "blocked_by_key", "blocking_issue_id", "blocking_issue_key", "blocked_issue_id", "blocked_issue_key" }`. For `issue dep add B --blocked-by A`, `blocked_issue_*` is B and `blocking_issue_*` / `blocked_by_*` is A.
+
+Unknown issues, a self-dependency, and a duplicate edge exit 1. A missing issue or `--blocked-by` exits 2.
 
 Cross-project dependencies are allowed (`ENG-104` can block `INFRA-7`). The daemon automatically detects cycles (if C already blocks A, you can't add A blocks B blocks C — it would create a loop).
 
@@ -288,11 +301,15 @@ Cross-project dependencies are allowed (`ENG-104` can block `INFRA-7`). The daem
 
 ```bash
 # Add a comment
-beart comment add <issue-id> "I've reproduced this — see the stack trace below"
+beart comment add <issue-id> --body "I've reproduced this — see the stack trace below"
+beart comment add ENG-104 --body-file note.md --json
 
 # List comments
 beart comment list <issue-id>
+beart comment list ENG-104 --limit 20 --cursor <next_cursor> --json
 ```
+
+`comment list --json` returns `{ "items": [ { "id", "author", "body", "created_at" } ], "next_cursor": "<id>" }`. On the last page `next_cursor` is `null`. `comment add --json` returns one item with the same fields. `--body` and `--body-file` cannot be combined. An unknown issue exits 1; missing arguments exit 2.
 
 Comments are markdown. Adding, updating, and deleting comments are all recorded in the audit trail.
 
@@ -672,7 +689,7 @@ beart issue create --project <id> --title "OAuth: provider config" --parent <iss
 beart issue create --project <id> --title "OAuth: token refresh" --parent <issue-id>
 
 # 4. Set up dependencies
-beart dependency add --blocking <config-issue> --blocked <refresh-issue>
+beart issue dep add <refresh-issue> --blocked-by <config-issue>
 
 # 5. View the board
 beart-tui          # opens TUI, then g b for board view
@@ -700,7 +717,7 @@ beart issue state <id> review
 # See what's blocked
 # In the TUI: g k (blocked view)
 # In the CLI:
-beart dependency list <issue-id>
+beart issue dep list <issue-id>
 
 # When a blocker is done, the blocked issue can proceed
 beart issue state <blocker-id> done

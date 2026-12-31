@@ -225,7 +225,10 @@ method **prefix** (see `security.md`).
   - `get` and `list` results include a read-only `assignee_name`, omitted when
     unassigned.
 - `dependency.*`: `add`, `remove`, `list` (blocking/blocked-by)
+  - `add` stores `(blocking_issue_id, blocked_issue_id)`: the blocking issue blocks the blocked issue. A self-edge is `E_VALIDATION`; a duplicate edge is `E_CONFLICT`.
+  - `list` returns `blocking` (issues this issue blocks) and `blocked_by` (issues that block this issue).
 - `comment.*`: `add`, `update`, `delete`, `list`, `get`
+  - `list` accepts `limit` and `cursor` and returns `{items, next_cursor}`. Each item includes `author_id` and `author_name`.
 - `search.*`: `issues`
 - `audit.*`: `verify`, `list_activities`
 - `agent.*` (user-only): `add`, `list`, `revoke`, `update` (caps), `rotate_token`
