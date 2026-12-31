@@ -273,6 +273,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> InputResult {
         KeyCode::Char('B') => app.open_blocked_by_remove_modal(),
         KeyCode::Char('p') => app.cycle_issue_priority(),
         KeyCode::Char('d') => app.open_due_modal(),
+        KeyCode::Char('i') => app.open_iteration_modal(),
+        KeyCode::Char('R') => app.open_restore_modal(),
         KeyCode::Char('c') => app.open_comment_modal(),
         KeyCode::Char('x') => app.open_delete_confirm(),
         KeyCode::Char('/') => {
@@ -425,6 +427,10 @@ pub fn handle_g_leader(app: &mut App, key: KeyEvent) -> bool {
         }
         KeyCode::Char('A') => {
             app.enter_activity_view();
+            true
+        }
+        KeyCode::Char('D') => {
+            app.enter_deleted_view();
             true
         }
         _ => false,

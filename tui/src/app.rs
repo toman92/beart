@@ -17,6 +17,7 @@ pub enum View {
     Blocked,
     Search,
     Activity,
+    Deleted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub enum TextInputKind {
     Assign,
     BlockedByAdd,
     BlockedByRemove,
+    Iteration,
+    Restore,
 }
 
 #[derive(Debug, Clone)]
@@ -437,7 +440,12 @@ impl App {
         }
 
         let cursor = if reset { None } else { self.pagination.clone() };
-        let filter = build_filter_from_quick(&self.quick_filters);
+        let mut filter = build_filter_from_quick(&self.quick_filters);
+        if self.view == View::Deleted {
+            let mut deleted_filter = filter.unwrap_or_default();
+            deleted_filter.deleted = true;
+            filter = Some(deleted_filter);
+        }
         const ISSUE_PAGE_SIZE: i32 = 50;
         let params = proto::IssueListParams {
             page: proto::PageRequest {
@@ -467,13 +475,22 @@ impl App {
             }
         };
 
-        let fetched = result.items.len();
+        let mut items = result.items;
+        if self.view == View::Deleted {
+            items.retain(|issue| {
+                issue
+                    .deleted_at
+                    .as_ref()
+                    .is_some_and(|deleted_at| !deleted_at.is_empty())
+            });
+        }
+        let fetched = items.len();
         if reset {
-            self.issues = result.items;
+            self.issues = items;
             self.issue_list_state =
                 ListState::default().with_selected(Some(self.selected_issue_idx));
         } else {
-            self.issues.extend(result.items);
+            self.issues.extend(items);
         }
         self.pagination = if result.next_cursor.is_empty() {
             None
@@ -1193,6 +1210,46 @@ impl App {
         });
     }
 
+    pub fn open_iteration_modal(&mut self) {
+        if self.selected_issue().is_none() {
+            self.set_status("Select an issue first".into());
+            return;
+        }
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Iteration ID or name (empty to clear)".into(),
+            input: String::new(),
+            cursor: 0,
+            kind: TextInputKind::Iteration,
+        });
+    }
+
+    pub fn open_restore_modal(&mut self) {
+        let prefill = self
+            .selected_issue()
+            .filter(|issue| {
+                issue
+                    .deleted_at
+                    .as_ref()
+                    .is_some_and(|deleted_at| !deleted_at.is_empty())
+            })
+            .map(|issue| issue.issue_key.clone())
+            .unwrap_or_default();
+        self.modal = Modal::TextInput(TextInputModal {
+            title: "Restore deleted issue key or ID".into(),
+            cursor: prefill.len(),
+            input: prefill,
+            kind: TextInputKind::Restore,
+        });
+    }
+
+    pub fn enter_deleted_view(&mut self) {
+        self.view = View::Deleted;
+        self.quick_filters = QuickFilter::default();
+        self.set_status("View: deleted".into());
+        self.focus = FocusPane::IssueList;
+        self.apply_filter_and_refetch();
+    }
+
     pub fn open_comment_modal(&mut self) {
         if self.selected_issue().is_none() {
             self.set_status("Select an issue first".into());
@@ -1411,6 +1468,8 @@ impl App {
                 TextInputKind::Assign => self.submit_assign_modal(m.input),
                 TextInputKind::BlockedByAdd => self.submit_blocked_by_modal(m.input, true),
                 TextInputKind::BlockedByRemove => self.submit_blocked_by_modal(m.input, false),
+                TextInputKind::Iteration => self.submit_iteration_modal(m.input),
+                TextInputKind::Restore => self.submit_restore_modal(m.input),
             },
             Modal::Confirm(_) => {}
             Modal::CreateIssue(_) => self.submit_create_issue(),
@@ -1566,6 +1625,65 @@ impl App {
                 None
             }
         }
+    }
+
+    fn submit_iteration_modal(&mut self, input: String) {
+        let Some(issue) = self.selected_issue().cloned() else {
+            self.cancel_modal();
+            return;
+        };
+        let trimmed = input.trim();
+        let iteration_id = if trimmed.is_empty() {
+            None
+        } else {
+            match resolve_iteration_ref(&self.iterations, &issue.project_id, trimmed) {
+                Ok(id) => Some(id),
+                Err(message) => {
+                    self.set_status(message);
+                    return;
+                }
+            }
+        };
+        let label = iteration_id
+            .as_ref()
+            .and_then(|id| self.iterations.iter().find(|iteration| &iteration.id == id))
+            .map(|iteration| iteration.name.clone())
+            .unwrap_or_else(|| "cleared".into());
+        let params = proto::IssueChangeIterationParams {
+            issue_id: issue.id.clone(),
+            iteration_id,
+            expected_version: issue.version,
+            idempotency_key: None,
+        };
+        self.modal = Modal::None;
+        self.rpc_mutate_with_status(
+            proto::METHOD_ISSUE_CHANGE_ITERATION,
+            "set iteration",
+            params,
+            format!("{} iteration → {label}", issue.issue_key),
+            |app| app.refresh_selected_issue(),
+        );
+    }
+
+    fn submit_restore_modal(&mut self, input: String) {
+        let id_or_key = input.trim();
+        if id_or_key.is_empty() {
+            self.set_status("Enter the deleted issue key or ID".into());
+            return;
+        }
+        let params = proto::IssueRestoreParams {
+            issue_id: id_or_key.to_string(),
+        };
+        self.modal = Modal::None;
+        self.rpc_mutate_with_status(
+            proto::METHOD_ISSUE_RESTORE,
+            "restore issue",
+            params,
+            format!("Restored {id_or_key}"),
+            |app| {
+                let _ = app.fetch_all_issues();
+            },
+        );
     }
 
     fn submit_comment_modal(&mut self, input: String) {
@@ -1996,6 +2114,7 @@ impl App {
             View::Blocked => "Blocked".into(),
             View::Search => "Search".into(),
             View::Activity => "Activity".into(),
+            View::Deleted => "Deleted".into(),
         }
     }
 
@@ -2474,6 +2593,36 @@ pub fn blocked_by_edge(selected_issue_id: &str, blocker_issue_id: &str) -> (Stri
     (blocker_issue_id.to_string(), selected_issue_id.to_string())
 }
 
+/// Resolve an iteration ID or exact name within one project.
+pub fn resolve_iteration_ref(
+    iterations: &[proto::Iteration],
+    project_id: &str,
+    reference: &str,
+) -> Result<String, String> {
+    if let Some(iteration) = iterations
+        .iter()
+        .find(|iteration| iteration.id == reference)
+    {
+        if iteration.project_id != project_id {
+            return Err(format!(
+                "iteration {reference:?} does not belong to this issue's project"
+            ));
+        }
+        return Ok(iteration.id.clone());
+    }
+    let matches: Vec<&proto::Iteration> = iterations
+        .iter()
+        .filter(|iteration| iteration.project_id == project_id && iteration.name == reference)
+        .collect();
+    match matches.as_slice() {
+        [] => Err(format!("unknown iteration {reference:?}")),
+        [iteration] => Ok(iteration.id.clone()),
+        _ => Err(format!(
+            "iteration name {reference:?} is ambiguous; use the iteration ID"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod blocked_by_tests {
     use super::blocked_by_edge;
@@ -2483,5 +2632,35 @@ mod blocked_by_tests {
         let (blocking, blocked) = blocked_by_edge("selected", "blocker");
         assert_eq!(blocking, "blocker");
         assert_eq!(blocked, "selected");
+    }
+
+    fn iteration(id: &str, project: &str, name: &str) -> crate::proto::Iteration {
+        crate::proto::Iteration {
+            id: id.into(),
+            project_id: project.into(),
+            name: name.into(),
+            start_date: "2026-01-01".into(),
+            end_date: "2026-01-14".into(),
+            version: 1,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn resolve_iteration_ref_accepts_id_or_unique_name() {
+        let iterations = vec![
+            iteration("iter-1", "proj", "Sprint 1"),
+            iteration("iter-2", "other", "Sprint 1"),
+        ];
+        assert_eq!(
+            super::resolve_iteration_ref(&iterations, "proj", "iter-1").unwrap(),
+            "iter-1"
+        );
+        assert_eq!(
+            super::resolve_iteration_ref(&iterations, "proj", "Sprint 1").unwrap(),
+            "iter-1"
+        );
+        assert!(super::resolve_iteration_ref(&iterations, "proj", "missing").is_err());
     }
 }

@@ -420,6 +420,7 @@ Switch views with `g` followed by a letter:
 | `g m` | Mine | Issues assigned to you |
 | `g k` | Blocked | Issues with pending blockers |
 | `g A` | Activity | Global audit feed (all mutations) |
+| `g D` | Deleted | Soft-deleted issues, for restore |
 
 In **Activity** view the detail pane shows the global audit feed (50 events per page). Use `j`/`k` to scroll; at the bottom of loaded rows, `j` or `]` loads the next page and places the first new row at the top of the viewport. The title shows `N loaded+` while more pages exist. `r` reloads from the newest events.
 
@@ -434,6 +435,8 @@ Single-key actions on the selected issue:
 | `A` | Assign to an actor handle or ID; empty input unassigns |
 | `b` | Add a blocked-by dependency |
 | `B` | Remove a blocked-by dependency |
+| `i` | Set iteration by ID or name; empty input clears |
+| `R` | Restore a deleted issue by key or ID |
 | `l` | Manage labels |
 | `d` | Set due date |
 | `p` | Set priority |
