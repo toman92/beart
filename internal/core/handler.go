@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/toman92/beart/internal/proto"
@@ -383,6 +384,12 @@ func (h *CoreHandler) handleDependencyList(ctx context.Context, rc proto.Request
 	}
 	blocking, _ := h.store.GetIssueBlocking(rdb, issueID)
 	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, issueID)
+	if blocking == nil {
+		blocking = []*proto.Issue{}
+	}
+	if blockedBy == nil {
+		blockedBy = []*proto.Issue{}
+	}
 	return reply(proto.DependencyListResult{
 		Blocking:  blocking,
 		BlockedBy: blockedBy,
@@ -392,19 +399,40 @@ func (h *CoreHandler) handleDependencyList(ctx context.Context, rc proto.Request
 func (h *CoreHandler) handleCommentList(ctx context.Context, rc proto.RequestContext, req proto.Request) (json.RawMessage, *proto.RPCError) {
 	var params proto.CommentListParams
 	if req.Params != nil {
-		_ = json.Unmarshal(req.Params, &params)
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return nil, proto.ErrValidation("params", "invalid JSON")
+		}
+	}
+	if params.IssueID == "" {
+		return nil, proto.ErrValidation("issue_id", "required")
 	}
 	rdb := readDB(h.db)
 	issueID, rpcErr := h.resolveIssueID(rdb, params.IssueID)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	comments, err := h.store.ListComments(rdb, issueID, params.Limit)
+	maxLimit := params.Limit
+	if maxLimit <= 0 || maxLimit > 200 {
+		maxLimit = 50
+	}
+	comments, err := h.store.ListComments(rdb, issueID, maxLimit+1, params.Cursor)
 	if err != nil {
+		if errors.Is(err, errUnknownCommentCursor) {
+			return nil, proto.ErrValidation("cursor", "unknown comment cursor")
+		}
 		return nil, proto.ErrInternal(err.Error())
 	}
+	nextCursor := ""
+	if len(comments) > maxLimit {
+		nextCursor = comments[maxLimit-1].ID
+		comments = comments[:maxLimit]
+	}
+	if comments == nil {
+		comments = []*proto.IssueComment{}
+	}
 	return reply(proto.PageResponse[*proto.IssueComment]{
-		Items: comments,
+		Items:      comments,
+		NextCursor: nextCursor,
 	})
 }
 
