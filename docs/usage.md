@@ -158,6 +158,16 @@ beart issue update <issue-id> --description="--- new text"
 beart issue update <issue-id> --description-stdin < description.md   # strips one trailing newline
 beart issue update <issue-id> --clear-description                    # same as --description=
 
+# Due date, iteration, and labels (add/remove are repeatable; names or IDs)
+beart issue update <issue-id> --due 2026-07-01
+beart issue update <issue-id> --clear-due
+beart issue update <issue-id> --iteration "Sprint 14"
+beart issue update <issue-id> --iteration <iteration-id>
+beart issue update <issue-id> --clear-iteration
+beart issue update <issue-id> --add-label bug --add-label cli
+beart issue update <issue-id> --remove-label docs
+beart issue update <issue-id> --due 2026-07-01 --iteration "Sprint 14" --add-label bug --expected-version=3
+
 # Only update if the issue is still at version 3 (otherwise E_CONFLICT, exit 1)
 beart issue update <issue-id> --title="New title" --expected-version=3
 
@@ -173,8 +183,13 @@ beart issue state <issue-id> done
 # Delete (soft — re-parents children to grandparent, audit chain preserved)
 beart issue delete <issue-id>
 
-# Restore
+# List soft-deleted issues (optionally scoped to a project). Restore picker.
+beart issue deleted --project <project-id>
+beart issue deleted --project ENG --json
+
+# Restore a soft-deleted issue
 beart issue restore <issue-id>
+beart issue restore <issue-id> --json
 
 # Reparent (move an issue under a different parent, or null for top-level)
 beart issue update <issue-id> --parent <new-parent-id>
@@ -187,6 +202,11 @@ beart issue update <issue-id> --parent <new-parent-id>
 `issue list --json` returns `{ "items": [ ... ], "next_cursor": "<id>" }` (the same object the CLI already printed). On the last page `next_cursor` is `null`. This is not a bare array: existing consumers that read `items` keep working, and Harbour can page with `--cursor`. `--sort` accepts the same six fields as the TUI: `state_importance`, `updated_at`, `created_at`, `priority`, `due_date`, `sequence_number`. `--order` is `asc` or `desc`. Omitting `--sort` and `--order` keeps the previous default (`updated_at` descending, `sequence_number` as the tiebreaker). Unknown `--sort` or `--order` values exit 2.
 
 `--label` filters by canonical label name (cross-project when `--project` is omitted), matching the TUI. `--priority` is `urgent|high|medium|low|none`. `--iteration` takes an iteration ID. `--due-soon` is due after yesterday and before today+8 (UTC), i.e. today through the next 7 days. `--overdue` is a due date before today UTC. `--blocked` is the TUI blocked-only filter (`blocked_by`). `--mine` sets the assignee to the current actor. `--due-soon` and `--overdue` cannot be combined; `--mine` cannot be combined with a different `--assignee`. Unknown `--priority` exits 2.
+**Due, labels, iteration**: `issue get --json` returns `issue.due_date`, `issue.iteration_id`, `issue.labels`, and `refs.labels`. `issue list --json` returns the same fields on each item (`due_date`, `iteration_id`, `labels`). `issue update --json` returns the updated issue with those fields after the write.
+
+**`--due` / `--iteration` / labels on update**: `--due` requires `YYYY-MM-DD`. `--iteration` accepts an iteration UUID or the iteration name in the issue's project. `--add-label` and `--remove-label` accept a label name or UUID already in the project; unknown names are errors (they are not created). These fields go in one `issue.update` write. Combining them with `--assignee` or `--unassign` still does the assignee change first as a separate write, same as other fields.
+
+**Deleted issues**: `issue list` hides soft-deleted issues. Use `beart issue deleted [--project <id>] --json` to list them for restore. Daemon `issue.list` with `filter.deleted=true` includes deleted issues among live ones; the CLI command keeps only rows with `deleted_at` set.
 
 **States**: `backlog` → `todo` → `in_progress` → `review` → `done`
 
@@ -207,6 +227,7 @@ beart label create --project <project-id> --name "bug" --color "#ff5733"
 # List labels (global list dedupes by name across projects)
 beart label list
 beart label list --project <project-id>
+beart label list --project ENG --json
 
 # Merge case-duplicate labels in a project
 beart label dedupe --project <project-id> --dry-run
@@ -233,6 +254,7 @@ beart iteration create \
 
 # List iterations
 beart iteration list --project <project-id>
+beart iteration list --project ENG --json
 
 # Delete an iteration (issues keep their state, iteration_id is cleared)
 beart iteration delete <iteration-id>
@@ -643,7 +665,7 @@ beart iteration create --project <id> --name "Sprint 14" --start 2026-07-01 --en
 # 2. Create issues and assign to the iteration
 beart issue create --project <id> --title "Implement OAuth" --priority high
 # (note the issue ID from output)
-beart issue update <issue-id> --iteration <iteration-id>
+beart issue update <issue-id> --iteration "Sprint 14"
 
 # 3. Break down into sub-tasks
 beart issue create --project <id> --title "OAuth: provider config" --parent <issue-id>

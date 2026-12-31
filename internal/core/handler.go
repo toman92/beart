@@ -195,6 +195,13 @@ func (h *CoreHandler) handleIterationList(ctx context.Context, rc proto.RequestC
 	if req.Params != nil {
 		_ = json.Unmarshal(req.Params, &params)
 	}
+	if params.ProjectID != "" {
+		project, err := h.store.GetProject(readDB(h.db), params.ProjectID)
+		if err != nil {
+			return nil, proto.ErrNotFound("project", params.ProjectID)
+		}
+		params.ProjectID = project.ID
+	}
 	its, err := h.store.ListIterations(readDB(h.db), params.ProjectID, params.Limit)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
@@ -221,6 +228,13 @@ func (h *CoreHandler) handleLabelList(ctx context.Context, rc proto.RequestConte
 	if req.Params != nil {
 		_ = json.Unmarshal(req.Params, &params)
 	}
+	if params.ProjectID != "" {
+		project, err := h.store.GetProject(readDB(h.db), params.ProjectID)
+		if err != nil {
+			return nil, proto.ErrNotFound("project", params.ProjectID)
+		}
+		params.ProjectID = project.ID
+	}
 	labels, err := h.store.ListLabels(readDB(h.db), params.ProjectID, params.Limit)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
@@ -244,7 +258,14 @@ func (h *CoreHandler) handleIssueGet(ctx context.Context, rc proto.RequestContex
 	children, _ := h.store.GetIssueChildren(rdb, issueID)
 	blocking, _ := h.store.GetIssueBlocking(rdb, issueID)
 	blockedBy, _ := h.store.GetIssueBlockedBy(rdb, issueID)
-	labels, _ := h.store.GetIssueLabels(rdb, issueID)
+	labels, err := h.store.GetIssueLabels(rdb, issueID)
+	if err != nil {
+		return nil, proto.ErrInternal(err.Error())
+	}
+	if labels == nil {
+		labels = []*proto.Label{}
+	}
+	issue.Labels = labels
 	var parent *proto.Issue
 	if issue.ParentID != nil {
 		parent, _ = h.store.GetIssue(rdb, *issue.ParentID)
@@ -324,7 +345,8 @@ func (h *CoreHandler) handleIssueList(ctx context.Context, rc proto.RequestConte
 	if maxLimit <= 0 || maxLimit > 200 {
 		maxLimit = 50
 	}
-	issues, err := h.store.ListIssues(readDB(h.db), maxLimit, params.Cursor, params.Sort, params.Order, params.Filter)
+	rdb := readDB(h.db)
+	issues, err := h.store.ListIssues(rdb, maxLimit, params.Cursor, params.Sort, params.Order, params.Filter)
 	if err != nil {
 		return nil, proto.ErrInternal(err.Error())
 	}
@@ -332,6 +354,16 @@ func (h *CoreHandler) handleIssueList(ctx context.Context, rc proto.RequestConte
 	if len(issues) > maxLimit {
 		nextCursor = issues[maxLimit-1].ID
 		issues = issues[:maxLimit]
+	}
+	for _, issue := range issues {
+		labels, err := h.store.GetIssueLabels(rdb, issue.ID)
+		if err != nil {
+			return nil, proto.ErrInternal(err.Error())
+		}
+		if labels == nil {
+			labels = []*proto.Label{}
+		}
+		issue.Labels = labels
 	}
 	return reply(proto.PageResponse[*proto.Issue]{
 		Items:      issues,

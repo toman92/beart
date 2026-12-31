@@ -1,24 +1,25 @@
 package proto
 
 type Issue struct {
-	ID             string  `json:"id"`
-	ProjectID      string  `json:"project_id"`
-	IterationID    *string `json:"iteration_id,omitempty"`
-	ParentID       *string `json:"parent_id,omitempty"`
-	SequenceNumber int     `json:"sequence_number"`
-	IssueKey       string  `json:"issue_key"`
-	Title          string  `json:"title"`
-	Description    string  `json:"description"`
-	State          string  `json:"state"`
-	Priority       string  `json:"priority"`
-	AssigneeID     *string `json:"assignee_id,omitempty"`
-	AssigneeName   string  `json:"assignee_name,omitempty"` // read-only; set by issue get/list reads
-	DueDate        *string `json:"due_date,omitempty"`
-	Version        int     `json:"version"`
-	DeletedAt      *string `json:"deleted_at,omitempty"`
-	DeletedBy      *string `json:"deleted_by,omitempty"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
+	ID             string   `json:"id"`
+	ProjectID      string   `json:"project_id"`
+	IterationID    *string  `json:"iteration_id,omitempty"`
+	ParentID       *string  `json:"parent_id,omitempty"`
+	SequenceNumber int      `json:"sequence_number"`
+	IssueKey       string   `json:"issue_key"`
+	Title          string   `json:"title"`
+	Description    string   `json:"description"`
+	State          string   `json:"state"`
+	Priority       string   `json:"priority"`
+	AssigneeID     *string  `json:"assignee_id,omitempty"`
+	AssigneeName   string   `json:"assignee_name,omitempty"` // read-only; set by issue get/list reads
+	DueDate        *string  `json:"due_date,omitempty"`
+	Labels         []*Label `json:"labels"` // read-only; set by issue get/list/update/restore
+	Version        int      `json:"version"`
+	DeletedAt      *string  `json:"deleted_at,omitempty"`
+	DeletedBy      *string  `json:"deleted_by,omitempty"`
+	CreatedAt      string   `json:"created_at"`
+	UpdatedAt      string   `json:"updated_at"`
 }
 
 type Project struct {

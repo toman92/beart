@@ -16,14 +16,16 @@ type IssueCreateParams struct {
 }
 
 type IssueUpdateParams struct {
-	IssueID         string   `json:"issue_id"`
-	Title           *string  `json:"title,omitempty"`
-	Description     *string  `json:"description,omitempty"`
-	Priority        *string  `json:"priority,omitempty"`
-	AssigneeID      *string  `json:"assignee_id,omitempty"`
-	DueDate         *string  `json:"due_date,omitempty"`
-	IterationID     *string  `json:"iteration_id,omitempty"`
-	Labels          []string `json:"labels,omitempty"`
+	IssueID     string  `json:"issue_id"`
+	Title       *string `json:"title,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Priority    *string `json:"priority,omitempty"`
+	AssigneeID  *string `json:"assignee_id,omitempty"`
+	DueDate     *string `json:"due_date,omitempty"`
+	IterationID *string `json:"iteration_id,omitempty"`
+	// Labels replaces the issue's label set when non-nil. An empty slice clears
+	// every label. omitempty is omitted so a clear is not dropped on the wire.
+	Labels          []string `json:"labels"`
 	LabelNames      []string `json:"label_names,omitempty"`
 	ExpectedVersion int      `json:"expected_version,omitempty"`
 	IdempotencyKey  string   `json:"idempotency_key,omitempty"`

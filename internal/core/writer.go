@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/toman92/beart/internal/proto"
 )
@@ -269,6 +270,32 @@ func (w *Writer) appendAudit(tx *sql.Tx, act *proto.Activity) *proto.RPCError {
 	return nil
 }
 
+func validateDueDate(due string) *proto.RPCError {
+	if due == "" {
+		return nil
+	}
+	parsed, err := time.Parse("2006-01-02", due)
+	if err != nil || parsed.Format("2006-01-02") != due {
+		return proto.ErrValidation("due_date", "must be YYYY-MM-DD")
+	}
+	return nil
+}
+
+func (w *Writer) attachIssueLabels(tx *sql.Tx, issue *proto.Issue) *proto.RPCError {
+	if issue == nil {
+		return nil
+	}
+	labels, err := w.store.GetIssueLabels(tx, issue.ID)
+	if err != nil {
+		return proto.ErrInternal(err.Error())
+	}
+	if labels == nil {
+		labels = []*proto.Label{}
+	}
+	issue.Labels = labels
+	return nil
+}
+
 // loadIssue resolves id or issue_key to a canonical issue record.
 func (w *Writer) loadIssue(tx *sql.Tx, idOrKey string, allowDeleted bool) (*proto.Issue, *proto.RPCError) {
 	issue, err := w.store.GetIssue(tx, idOrKey)
@@ -477,6 +504,11 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID str
 			p.IterationID = parent.IterationID
 		}
 	}
+	if p.DueDate != nil {
+		if rpcErr := validateDueDate(*p.DueDate); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
 	if p.IterationID != nil {
 		it, err := w.store.GetIteration(tx, *p.IterationID)
 		if err != nil {
@@ -533,6 +565,9 @@ func (w *Writer) execIssueCreate(tx *sql.Tx, params json.RawMessage, actorID str
 	if rpcErr := w.appendAudit(tx, act); rpcErr != nil {
 		return nil, rpcErr
 	}
+	if rpcErr := w.attachIssueLabels(tx, issue); rpcErr != nil {
+		return nil, rpcErr
+	}
 	return reply(issue)
 }
 
@@ -576,17 +611,28 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 		}
 	}
 	if p.DueDate != nil {
-		updates["due_date"] = *p.DueDate
+		if *p.DueDate == "" {
+			updates["due_date"] = nil
+		} else {
+			if rpcErr := validateDueDate(*p.DueDate); rpcErr != nil {
+				return nil, rpcErr
+			}
+			updates["due_date"] = *p.DueDate
+		}
 	}
 	if p.IterationID != nil {
-		it, err := w.store.GetIteration(tx, *p.IterationID)
-		if err != nil {
-			return nil, proto.ErrValidation("iteration_id", "not found")
+		if *p.IterationID == "" {
+			updates["iteration_id"] = nil
+		} else {
+			it, err := w.store.GetIteration(tx, *p.IterationID)
+			if err != nil {
+				return nil, proto.ErrValidation("iteration_id", "not found")
+			}
+			if it.ProjectID != issue.ProjectID {
+				return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
+			}
+			updates["iteration_id"] = *p.IterationID
 		}
-		if it.ProjectID != issue.ProjectID {
-			return nil, proto.ErrValidation("iteration_id", "must belong to the same project")
-		}
-		updates["iteration_id"] = *p.IterationID
 	}
 	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
@@ -607,6 +653,9 @@ func (w *Writer) execIssueUpdate(tx *sql.Tx, params json.RawMessage, actorID str
 		if err := w.store.ReplaceIssueLabels(tx, issueID, labelIDs); err != nil {
 			return nil, toRPC(err)
 		}
+	}
+	if rpcErr := w.attachIssueLabels(tx, issue); rpcErr != nil {
+		return nil, rpcErr
 	}
 	now := NowMS()
 	act := &proto.Activity{
@@ -762,6 +811,9 @@ func (w *Writer) execIssueRestore(tx *sql.Tx, params json.RawMessage, actorID st
 	issue, err := w.store.GetIssue(tx, issueID)
 	if err != nil {
 		return nil, proto.ErrNotFound("issue", issueID)
+	}
+	if rpcErr := w.attachIssueLabels(tx, issue); rpcErr != nil {
+		return nil, rpcErr
 	}
 	now := NowMS()
 	act := &proto.Activity{
@@ -954,7 +1006,14 @@ func (w *Writer) execIssueSetDue(tx *sql.Tx, params json.RawMessage, actorID str
 	}
 	issueID := issue.ID
 
-	updates := map[string]interface{}{"due_date": p.DueDate}
+	var due any
+	if p.DueDate != nil && *p.DueDate != "" {
+		if rpcErr := validateDueDate(*p.DueDate); rpcErr != nil {
+			return nil, rpcErr
+		}
+		due = *p.DueDate
+	}
+	updates := map[string]interface{}{"due_date": due}
 	if _, err := w.store.UpdateIssue(tx, issueID, updates, p.ExpectedVersion); err != nil {
 		return nil, toRPC(err)
 	}
