@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/toman92/beart/internal/proto"
 )
@@ -23,7 +24,10 @@ func TestParseIssueListArgs(t *testing.T) {
 		t.Fatalf("paging = %+v", opts)
 	}
 
-	params := issueListParams(opts, "")
+	params, err := issueListParams(opts, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if params.Cursor != "cur1" || params.Sort != "priority" || params.Order != "ASC" || params.Limit != 10 {
 		t.Fatalf("params = %+v", params)
 	}
@@ -48,6 +52,58 @@ func TestParseIssueListArgs_DefaultsUnchanged(t *testing.T) {
 	}
 	if opts.Limit != 50 || opts.Sort != "" || opts.Order != "" || opts.Cursor != "" {
 		t.Fatalf("defaults = %+v", opts)
+	}
+}
+
+func TestParseIssueListArgs_QuickFilters(t *testing.T) {
+	opts, err := parseIssueListArgs([]string{
+		"--label", "bug", "--priority", "high", "--iteration", "iter1",
+		"--due-soon", "--blocked", "--mine", "--state", "todo", "--project", "p1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := issueListParams(opts, "actor-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if params.Filter.LabelKey != "bug" || params.Filter.Priority != "high" || params.Filter.IterationID != "iter1" {
+		t.Fatalf("filter = %+v", params.Filter)
+	}
+	if params.Filter.AssigneeID != "actor-1" || params.Filter.State != "todo" || params.Filter.ProjectID != "p1" {
+		t.Fatalf("combined filter = %+v", params.Filter)
+	}
+	if params.Filter.BlockedBy == nil || !*params.Filter.BlockedBy {
+		t.Fatal("expected blocked_by")
+	}
+	if params.Filter.DueAfter == "" || params.Filter.DueBefore == "" {
+		t.Fatalf("due-soon bounds missing: %+v", params.Filter)
+	}
+
+	if _, err := parseIssueListArgs([]string{"--priority", "asap"}); err == nil {
+		t.Fatal("expected unknown priority error")
+	}
+	if _, err := parseIssueListArgs([]string{"--due-soon", "--overdue"}); err == nil {
+		t.Fatal("expected due-soon/overdue conflict")
+	}
+	opts, err = parseIssueListArgs([]string{"--mine", "--assignee", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := issueListParams(opts, "actor-1"); err == nil {
+		t.Fatal("expected --mine/--assignee conflict")
+	}
+}
+
+func TestDueDateBounds_MatchesTUI(t *testing.T) {
+	now := time.Date(2026, 12, 31, 15, 0, 0, 0, time.UTC)
+	after, before := dueDateBounds(now, false, true)
+	if after != "" || before != "2026-12-31" {
+		t.Fatalf("overdue bounds = %q %q", after, before)
+	}
+	after, before = dueDateBounds(now, true, false)
+	if after != "2026-12-30" || before != "2027-01-08" {
+		t.Fatalf("due-soon bounds = %q %q", after, before)
 	}
 }
 

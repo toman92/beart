@@ -14,6 +14,9 @@ an MCP server for AI agents. It can also run as a shared `beart-server` over TLS
 - **Issue list pagination and sorting (CLI).** `beart issue list` accepts `--cursor`,
   `--sort`, and `--order`. `--json` still returns `{items, next_cursor}`; `next_cursor`
   is `null` on the last page. Sort fields match the TUI.
+- **Issue list quick filters (CLI).** `beart issue list` accepts `--label`, `--priority`,
+  `--iteration`, `--due-soon`, `--overdue`, `--blocked`, and `--mine`, matching the TUI
+  and applied in the daemon query.
 
 - **Release pipeline.** Pushing a `v*` tag builds `beart`, `beartd`, `beart-mcp`, and
   `beart-tui` for Linux amd64 and arm64, publishes a `SHA256SUMS` file, and creates a GitHub
